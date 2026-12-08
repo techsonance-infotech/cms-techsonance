@@ -96,6 +96,9 @@ const normalizeRole = (roleStr?: string): string => {
   if (role === 'manager') {
     return 'project_manager';
   }
+  if (role === 'gate_security' || role === 'gatesecurity' || role === 'security_guard' || role === 'security_officer') {
+    return 'security';
+  }
   return role;
 };
 
@@ -254,7 +257,8 @@ const categories: NavCategory[] = [
       { name: 'Asset Tracker', href: '/dashboard/employees/assets', icon: Laptop, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
       { name: 'Training & Skills', href: '/dashboard/employees/training', icon: GraduationCap, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
       { name: 'Wellness Operations', href: '/dashboard/employees/wellness', icon: HeartHandshake, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
-      { name: 'Visitor Passes', href: '/dashboard/visitors', icon: QrCode, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner'] },
+      { name: 'Visitor Passes', href: '/dashboard/visitors', icon: QrCode, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
+      { name: 'Gate Security', href: '/dashboard/gate-security', icon: ShieldCheck, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner', 'security'] },
       { name: 'Knowledge Base & SOPs', href: '/dashboard/knowledge-base', icon: BookOpen, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] }
     ]
   },
@@ -281,8 +285,9 @@ const categories: NavCategory[] = [
       { name: 'Invoices & Billing', href: '/dashboard/finance/invoices', icon: Receipt, roles: ['admin', 'accountant', 'project_manager', 'ceo', 'cto', 'business_owner'] },
 
       { name: 'Payroll & Salary', href: '/dashboard/payroll', icon: Wallet, roles: ['admin', 'accountant', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
+      { name: 'My Salary & Payslips', href: '/dashboard/employees/salary', icon: Wallet, roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
       { name: 'Reimbursements', href: '/dashboard/reimbursements', icon: Receipt, roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
-      { name: 'Expenses', href: '/dashboard/reimbursements?tab=expenses', icon: IndianRupee, roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
+      { name: 'Expenses', href: '/dashboard/reimbursements?tab=expenses', icon: IndianRupee, roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner'] },
       { name: 'Project Financials', href: '/dashboard/projects/financials', icon: IndianRupee, roles: ['admin', 'project_manager', 'accountant', 'ceo', 'cto', 'business_owner'] },
       { name: 'Procurement & Purchase', href: '/dashboard/procurement', icon: ShoppingCart, roles: ['admin', 'accountant', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner'] },
       { name: 'Vendor Directory', href: '/dashboard/procurement/vendors', icon: Users, roles: ['admin', 'accountant', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner'] },
@@ -527,7 +532,7 @@ export function DashboardSidebar({ user, isMobile = false, onClose, companyName:
                 onError={() => setLogoImgError(true)}
               />
             ) : (
-              <Image src="/logo-icon.png" alt={companyName || "TechSonance"} fill className="object-contain p-1.5" />
+              <Building2 className="h-5 w-5 text-[#F87941]" />
             )}
           </div>
           {!activeCollapsed && (

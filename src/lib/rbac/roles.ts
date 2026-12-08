@@ -438,6 +438,38 @@ const financeAdminRole: RoleDefinition = {
 };
 
 /**
+ * Security - Dedicated Gate Security operations
+ * Restricted exclusively to Gate Security pass verification, check-in/out, and authorized walk-ins.
+ */
+const securityRole: RoleDefinition = {
+  id: 'security',
+  name: 'Gate Security',
+  description: 'Gate security officer access for visitor pass verification, check-in, check-out, and walk-in registration.',
+  category: 'support',
+  level: 40,
+  isActive: true,
+  features: ['gate_security', 'qr_scanner'],
+  permissions: {
+    dashboard: PERMISSIONS.READ_ONLY,
+    projects: PERMISSIONS.NONE,
+    tasks: PERMISSIONS.NONE,
+    team: PERMISSIONS.NONE,
+    clients: PERMISSIONS.NONE,
+    content: PERMISSIONS.NONE,
+    finance: PERMISSIONS.NONE,
+    reports: PERMISSIONS.NONE,
+    settings: PERMISSIONS.NONE,
+    users: PERMISSIONS.NONE,
+    attendance: PERMISSIONS.NONE,
+    leaves: PERMISSIONS.NONE,
+    tickets: PERMISSIONS.NONE,
+    reimbursements: PERMISSIONS.NONE,
+    visitors: PERMISSIONS.NONE,
+    gateSecurity: PERMISSIONS.READ_CREATE_UPDATE,
+  },
+};
+
+/**
  * ==================================================
  * ROLE DEFINITIONS EXPORT
  * ==================================================
@@ -458,6 +490,7 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleDefinition> = {
   devops_engineer: devopsEngineerRole,
   business_analyst: businessAnalystRole,
   finance_admin: financeAdminRole,
+  security: securityRole,
 };
 
 /**
@@ -554,6 +587,12 @@ export const ROLE_HIERARCHY: Record<UserRole, RoleHierarchy> = {
     level: 30,
     inherits: [],
   },
+
+  security: {
+    role: 'security',
+    level: 40,
+    inherits: [],
+  },
 };
 
 /**
@@ -567,7 +606,7 @@ export const ROLE_CATEGORIES: Record<RoleCategory, UserRole[]> = {
   content: ['content_editor'],
   quality: ['qa_tester'],
   client: ['client'],
-  support: ['support_team'],
+  support: ['support_team', 'security'],
   business: ['business_analyst', 'finance_admin'],
 };
 
@@ -598,5 +637,5 @@ export function getCoreRoles(): UserRole[] {
  * Get all advanced optional roles
  */
 export function getAdvancedRoles(): UserRole[] {
-  return ['devops_engineer', 'business_analyst', 'finance_admin'];
+  return ['devops_engineer', 'business_analyst', 'finance_admin', 'security'];
 }

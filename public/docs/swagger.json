@@ -2060,6 +2060,54 @@
             "description": "Successful request execution."
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "DELETE handler for /api/documents/categories",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "PATCH handler for /api/documents/categories",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/documents/legal-hold": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "POST handler for /api/documents/legal-hold",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/documents/rollback": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "POST handler for /api/documents/rollback",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
       }
     },
     "/api/documents": {
@@ -2101,6 +2149,19 @@
           "documents"
         ],
         "summary": "DELETE handler for /api/documents",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/documents/share": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "POST handler for /api/documents/share",
         "responses": {
           "200": {
             "description": "Successful request execution."
@@ -3174,6 +3235,71 @@
         }
       }
     },
+    "/api/gate-security/check-in": {
+      "post": {
+        "tags": [
+          "gate-security"
+        ],
+        "summary": "POST handler for /api/gate-security/check-in",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/gate-security/check-out": {
+      "post": {
+        "tags": [
+          "gate-security"
+        ],
+        "summary": "POST handler for /api/gate-security/check-out",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/gate-security/dashboard": {
+      "get": {
+        "tags": [
+          "gate-security"
+        ],
+        "summary": "GET handler for /api/gate-security/dashboard",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/gate-security/verify": {
+      "post": {
+        "tags": [
+          "gate-security"
+        ],
+        "summary": "POST handler for /api/gate-security/verify",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/gate-security/walk-in": {
+      "post": {
+        "tags": [
+          "gate-security"
+        ],
+        "summary": "POST handler for /api/gate-security/walk-in",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
     "/api/holidays/calendars": {
       "get": {
         "tags": [
@@ -3374,6 +3500,19 @@
           "hr"
         ],
         "summary": "POST handler for /api/hr/service-desk/action",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/hr/service-desk/ai-copilot": {
+      "post": {
+        "tags": [
+          "hr"
+        ],
+        "summary": "POST handler for /api/hr/service-desk/ai-copilot",
         "responses": {
           "200": {
             "description": "Successful request execution."
@@ -4941,6 +5080,30 @@
         }
       }
     },
+    "/api/profile/self": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "GET handler for /api/profile/self",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "PATCH handler for /api/profile/self",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
     "/api/project-documents": {
       "get": {
         "tags": [
@@ -5541,6 +5704,17 @@
           "reimbursements"
         ],
         "summary": "POST handler for /api/reimbursements/operations",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "reimbursements"
+        ],
+        "summary": "PUT handler for /api/reimbursements/operations",
         "responses": {
           "200": {
             "description": "Successful request execution."
@@ -6352,6 +6526,19 @@
         }
       }
     },
+    "/api/training/certificates/verify": {
+      "get": {
+        "tags": [
+          "training"
+        ],
+        "summary": "GET handler for /api/training/certificates/verify",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
     "/api/training/competencies": {
       "get": {
         "tags": [
@@ -6380,6 +6567,19 @@
           "training"
         ],
         "summary": "DELETE handler for /api/training/competencies",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/training/complete-assessment": {
+      "post": {
+        "tags": [
+          "training"
+        ],
+        "summary": "POST handler for /api/training/complete-assessment",
         "responses": {
           "200": {
             "description": "Successful request execution."
@@ -6520,6 +6720,17 @@
           "training"
         ],
         "summary": "POST handler for /api/training/sessions",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "training"
+        ],
+        "summary": "PUT handler for /api/training/sessions",
         "responses": {
           "200": {
             "description": "Successful request execution."
@@ -6945,6 +7156,65 @@
           "visitors"
         ],
         "summary": "POST handler for /api/visitors/passes",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/visitors/passes/{id}": {
+      "get": {
+        "tags": [
+          "visitors"
+        ],
+        "summary": "GET handler for /api/visitors/passes/{id}",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "visitors"
+        ],
+        "summary": "DELETE handler for /api/visitors/passes/{id}",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "visitors"
+        ],
+        "summary": "PATCH handler for /api/visitors/passes/{id}",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      }
+    },
+    "/api/visitors/policies": {
+      "get": {
+        "tags": [
+          "visitors"
+        ],
+        "summary": "GET handler for /api/visitors/policies",
+        "responses": {
+          "200": {
+            "description": "Successful request execution."
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "visitors"
+        ],
+        "summary": "PUT handler for /api/visitors/policies",
         "responses": {
           "200": {
             "description": "Successful request execution."

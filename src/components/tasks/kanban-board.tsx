@@ -41,6 +41,7 @@ interface KanbanBoardProps {
   currentUser?: CurrentUser | null;   // ← passed from parent (no extra /api/auth/me call)
   onTaskClick?: (task: Task) => void;
   onCreateTask?: (status: string) => void;
+  onTasksLoaded?: (tasks: Task[]) => void;
 }
 
 const STATUS_COLUMNS = [
@@ -86,6 +87,7 @@ export function KanbanBoard({
   currentUser,
   onTaskClick,
   onCreateTask,
+  onTasksLoaded,
 }: KanbanBoardProps) {
   const [tasks, setTasks]           = useState<Task[]>([]);
   const [loading, setLoading]       = useState(true);
@@ -102,8 +104,8 @@ export function KanbanBoard({
     setLoading(true);
     try {
       const token = getStoredSessionToken();
-      let url = `/api/tasks?limit=1000&projectId=${projectId}`;
-      if (sprintId) url += `&sprintId=${sprintId}`;
+      let url = `/api/tasks?limit=500&projectId=${projectId}`;
+      url += sprintId ? `&sprintId=${sprintId}` : '&sprintId=none';
 
       const response = await fetch(url, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -115,11 +117,12 @@ export function KanbanBoard({
         const apiTasks: Task[] = Array.isArray(result) ? result : (result.data ?? []);
 
         // Employees only see their own tasks
-        setTasks(
+        const visibleTasks =
           isEmployee && currentUser
             ? apiTasks.filter((t) => t.assignedTo === currentUser.id)
-            : apiTasks
-        );
+            : apiTasks;
+        setTasks(visibleTasks);
+        onTasksLoaded?.(visibleTasks);
         prevParamsRef.current = paramsKey;
       }
     } catch (error) {
@@ -172,38 +175,56 @@ export function KanbanBoard({
   }, [projectId, fetchTasks]);
 
 
+  const updateTaskStatus = async (task: Task, nextStatus: Task['status']) => {
+    if (task.status === nextStatus) return;
+
+    // Client-side blocker guard (backend also enforces this)
+    if (task.blockedById && ['in_progress', 'review', 'done'].includes(nextStatus)) {
+      const blocker = tasks.find((t) => t.id === task.blockedById);
+      if (blocker && blocker.status !== 'done') {
+        toast.error(`Blocked by "${blocker.title}" (currently ${blocker.status.replace('_', ' ')}).`);
+        return;
+      }
+    }
+
+    const previous = tasks;
+    const updatedTasks = tasks.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t));
+    setTasks(updatedTasks);
+    onTasksLoaded?.(updatedTasks);
+
+    try {
+      const token = getStoredSessionToken();
+      const response = await fetch(`/api/tasks?id=${task.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: 'include',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!response.ok) {
+        setTasks(previous);
+        onTasksLoaded?.(previous);
+        const err = await response.json().catch(() => ({}));
+        toast.error(err?.error?.message || err?.message || 'Failed to update task status');
+      }
+    } catch {
+      setTasks(previous);
+      onTasksLoaded?.(previous);
+      toast.error('Failed to update task status');
+    }
+  };
+
   /* ── Drag & drop ── */
   const handleDragStart = (task: Task) => setDraggedTask(task);
   const handleDragOver  = (e: React.DragEvent) => e.preventDefault();
 
   const handleDrop = async (status: string) => {
-    if (!draggedTask || draggedTask.status === status) { setDraggedTask(null); return; }
-    const previous = tasks;
-    // Optimistic update
-    setTasks(tasks.map((t) => t.id === draggedTask.id ? { ...t, status: status as Task['status'] } : t));
-
-    try {
-      const token = getStoredSessionToken();
-      const response = await fetch(`/api/tasks?id=${draggedTask.id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        credentials: 'include',
-        body: JSON.stringify({ status }),
-      });
-      if (!response.ok) {
-        setTasks(previous);
-        const err = await response.json();
-        toast.error(err.message || err.error || 'Failed to update task status');
-      }
-    } catch {
-      setTasks(previous);
-      toast.error('Failed to update task status');
-    } finally {
-      setDraggedTask(null);
-    }
+    if (!draggedTask) return;
+    const targetTask = draggedTask;
+    setDraggedTask(null);
+    await updateTaskStatus(targetTask, status as Task['status']);
   };
 
   if (loading) return <KanbanSkeleton />;
@@ -241,8 +262,8 @@ export function KanbanBoard({
                   columnTasks.map((task) => (
                     <Card
                       key={task.id}
-                      draggable={!isEmployee}
-                      onDragStart={!isEmployee ? () => handleDragStart(task) : undefined}
+                      draggable
+                      onDragStart={() => handleDragStart(task)}
                       onClick={() => onTaskClick?.(task)}
                       className={`cursor-pointer hover:shadow-md transition-all duration-150 border-none bg-card/80 backdrop-blur-sm group ${PRIORITY_STYLES[task.priority] ?? ''}`}
                     >
@@ -307,6 +328,28 @@ export function KanbanBoard({
                               Blocked
                             </div>
                           )}
+                        </div>
+
+                        {/* Quick Jira Status Switcher (works on touch, keyboard & desktop) */}
+                        <div
+                          className="pt-2 border-t border-border/40 flex items-center justify-between gap-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Move to
+                          </span>
+                          <select
+                            aria-label={`Change status for ${task.title}`}
+                            value={task.status}
+                            onChange={(e) => updateTaskStatus(task, e.target.value as Task['status'])}
+                            className="h-7 rounded-md border bg-background px-2 text-[11px] font-medium outline-none"
+                          >
+                            {STATUS_COLUMNS.map((col) => (
+                              <option key={col.id} value={col.id}>
+                                {col.title}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       </CardContent>
                     </Card>

@@ -213,9 +213,12 @@ export function TaskDialog({ open, onOpenChange, onSuccess, projectId, sprintId,
 
       if (meRes.ok) {
         const data = await meRes.json();
-        const user = data.user;
+        const user = data.user || (data?.id ? data : null);
         setCurrentUser(user);
         currentUser = user;
+        if (!task && user && isEmployeeRole(user.role as UserRole) && !form.getValues('assignedTo')) {
+          form.setValue('assignedTo', String(user.id));
+        }
       }
 
       if (projectsRes.ok) {
@@ -253,6 +256,15 @@ export function TaskDialog({ open, onOpenChange, onSuccess, projectId, sprintId,
         const data = await usersRes.json();
         const items = Array.isArray(data) ? data : data.data ?? [];
         setUsers(items);
+      } else if (currentUser) {
+        // Regular employees may not have /api/users list access; fall back to self
+        setUsers([
+          {
+            id: Number(currentUser.id),
+            firstName: currentUser.firstName || 'Me',
+            lastName: currentUser.lastName || '',
+          },
+        ]);
       }
     } catch {
       toast.error('Failed to load task setup data');

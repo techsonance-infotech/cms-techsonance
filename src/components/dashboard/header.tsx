@@ -418,6 +418,15 @@ export function DashboardHeader({ user, onMenuClick }: DashboardHeaderProps) {
       roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'],
     },
     {
+      id: 'nav-my-salary',
+      title: 'Go to My Salary & Payslips',
+      description: 'View monthly salary history and download PDF payslips',
+      category: 'Navigation',
+      icon: Wallet,
+      action: () => router.push('/dashboard/employees/salary'),
+      roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'],
+    },
+    {
       id: 'nav-requests',
       title: 'Go to Employee Request Center',
       description: 'Submit hardware, letters & general requests',
@@ -461,6 +470,24 @@ export function DashboardHeader({ user, onMenuClick }: DashboardHeaderProps) {
       icon: FileText,
       action: () => router.push('/dashboard/employees/documents'),
       roles: ['admin', 'super_admin', 'superadmin', 'owner', 'ceo', 'cto', 'business_owner', 'hr_manager', 'project_manager', 'management', 'developer', 'employee', 'intern'],
+    },
+    {
+      id: 'nav-visitors',
+      title: 'Go to Visitor Passes',
+      description: 'Create visitor invitations, approvals & digital passes',
+      category: 'Navigation',
+      icon: Users,
+      action: () => router.push('/dashboard/visitors'),
+      roles: ['admin', 'super_admin', 'superadmin', 'owner', 'ceo', 'cto', 'business_owner', 'hr_manager', 'project_manager', 'management', 'developer', 'employee', 'intern'],
+    },
+    {
+      id: 'nav-gate-security',
+      title: 'Go to Gate Security',
+      description: 'Scan QR passes, check in/out visitors & walk-ins',
+      category: 'Navigation',
+      icon: ShieldCheck,
+      action: () => router.push('/dashboard/gate-security'),
+      roles: ['admin', 'super_admin', 'superadmin', 'owner', 'ceo', 'cto', 'business_owner', 'hr_manager', 'security', 'gate_security', 'security_guard', 'security_officer'],
     },
     // Admin & Manager exclusive navigation
     {

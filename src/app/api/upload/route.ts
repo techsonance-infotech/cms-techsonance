@@ -39,6 +39,33 @@ function assertSafeStoragePath(path: string) {
   }
 }
 
+async function streamInlineResponse(downloadUrl: string, filename?: string | null, mimeType?: string | null) {
+  const upstream = await fetch(downloadUrl);
+  if (!upstream.ok) {
+    throw new BadRequestError('Failed to fetch file from storage');
+  }
+  const safeName = (filename || 'document').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const lower = safeName.toLowerCase();
+  const resolvedType =
+    (mimeType && mimeType !== 'application/octet-stream' ? mimeType : null) ||
+    (lower.endsWith('.pdf') ? 'application/pdf' : null) ||
+    (lower.endsWith('.png') ? 'image/png' : null) ||
+    (lower.endsWith('.jpg') || lower.endsWith('.jpeg') ? 'image/jpeg' : null) ||
+    (lower.endsWith('.webp') ? 'image/webp' : null) ||
+    upstream.headers.get('content-type') ||
+    'application/octet-stream';
+
+  const buffer = await upstream.arrayBuffer();
+  return new NextResponse(buffer, {
+    status: 200,
+    headers: {
+      'Content-Type': resolvedType,
+      'Content-Disposition': `inline; filename="${safeName}"`,
+      'Cache-Control': 'private, max-age=300',
+    },
+  });
+}
+
 /**
  * GET: Secure Download & Preview Redirect Endpoint
  * Handles both legacy Supabase files and new Cloudinary file IDs.
@@ -53,6 +80,7 @@ export const GET = withApiHandler(
     const fileId = searchParams.get('fileId');
     const path = searchParams.get('path');
     const kindParam = searchParams.get('kind');
+    const isInline = searchParams.get('inline') === '1' || searchParams.get('inline') === 'true';
 
     // 1. Fallback for legacy Supabase Storage requests
     if (path && kindParam && !fileId) {
@@ -63,6 +91,11 @@ export const GET = withApiHandler(
         path,
         expiresIn: 60 * 10,
       });
+
+      if (isInline) {
+        const fileName = path.split('/').pop() || 'document';
+        return streamInlineResponse(signedUrl, fileName, null);
+      }
 
       if (request.headers.get('accept')?.includes('application/json')) {
         const jsonRes = apiSuccess({ url: signedUrl }, 'Legacy signed URL generated');
@@ -90,6 +123,10 @@ export const GET = withApiHandler(
       ipAddress,
       userAgent,
     });
+
+    if (isInline) {
+      return streamInlineResponse(downloadUrl, metadata.original_filename, metadata.mime_type);
+    }
 
     if (request.headers.get('accept')?.includes('application/json')) {
       const jsonRes = apiSuccess({ url: downloadUrl, metadata }, 'File secure URL generated');

@@ -94,29 +94,16 @@ export default function TasksPage() {
     }
   }, []);
 
-  const fetchTaskStats = useCallback(async (sprintId: number) => {
-    try {
-      const token = getStoredSessionToken();
-      const response = await fetch(`/api/tasks?sprintId=${sprintId}&limit=1000`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        credentials: 'include'
-      });
-      if (response.ok) {
-        const result = await response.json();
-        const tasks: any[] = Array.isArray(result) ? result : (result.data ?? []);
-        const completedTasks  = tasks.filter((t) => t.status === 'done').length;
-        const totalPoints     = tasks.reduce((s: number, t: any) => s + (t.storyPoints || 0), 0);
-        const completedPoints = tasks
-          .filter((t: any) => t.status === 'done')
-          .reduce((s: number, t: any) => s + (t.storyPoints || 0), 0);
-        setStats({ totalTasks: tasks.length, completedTasks, totalPoints, completedPoints });
-      }
-    } catch (error) {
-      console.error('Error fetching task stats:', error);
-    }
+  const handleTasksLoaded = useCallback((boardTasks: any[]) => {
+    const completedTasks = boardTasks.filter((t) => t.status === 'done').length;
+    const totalPoints = boardTasks.reduce((s: number, t: any) => s + (t.storyPoints || 0), 0);
+    const completedPoints = boardTasks
+      .filter((t: any) => t.status === 'done')
+      .reduce((s: number, t: any) => s + (t.storyPoints || 0), 0);
+    setStats({ totalTasks: boardTasks.length, completedTasks, totalPoints, completedPoints });
   }, []);
 
-  const fetchProjects = useCallback(async (user: User) => {
+  const fetchProjects = useCallback(async (_user: User) => {
     setLoading(true);
     try {
       const token = getStoredSessionToken();
@@ -128,37 +115,11 @@ export default function TasksPage() {
       const result = await response.json();
       const allProjects: Project[] = Array.isArray(result) ? result : (result.data ?? []);
 
-      if (isEmployeeRole(user.role as UserRole)) {
-        // Employees: filter to only their assigned projects
-        const membersRes = await fetch('/api/project-members?limit=1000', {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          credentials: 'include'
-        });
-        if (membersRes.ok) {
-          const membersResult = await membersRes.json();
-          const members: any[] = Array.isArray(membersResult) ? membersResult : (membersResult.data ?? []);
-          const userProjectIds = members
-            .filter((m) => 
-              m.userId === user.id || 
-              String(m.userId) === String(user.id) || 
-              (user as any).legacy_user_id === m.userId
-            )
-            .map((m) => m.projectId);
-          const filtered = userProjectIds.length > 0
-            ? allProjects.filter((p) => userProjectIds.includes(p.id))
-            : allProjects;
-          setProjects(filtered);
-          if (filtered.length > 0) {
-            setSelectedProject(filtered[0].id);
-            await fetchSprints(filtered[0].id);
-          }
-        }
-      } else {
-        setProjects(allProjects);
-        if (allProjects.length > 0) {
-          setSelectedProject(allProjects[0].id);
-          await fetchSprints(allProjects[0].id);
-        }
+      // /api/projects already filters to assigned projects (project_members + tasks) for employees
+      setProjects(allProjects);
+      if (allProjects.length > 0) {
+        setSelectedProject(allProjects[0].id);
+        await fetchSprints(allProjects[0].id);
       }
     } catch (error) {
       console.error('Error fetching projects:', error);
@@ -201,14 +162,7 @@ export default function TasksPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProject]);
 
-  // Re-fetch stats when sprint selection changes
-  useEffect(() => {
-    if (selectedSprint) fetchTaskStats(selectedSprint);
-  }, [selectedSprint, fetchTaskStats]);
-
-
   const handleRefresh = () => {
-    if (selectedSprint) fetchTaskStats(selectedSprint);
     setRefreshKey((prev) => prev + 1);
   };
 
@@ -429,6 +383,7 @@ export default function TasksPage() {
             currentUser={currentUser}
             onTaskClick={handleTaskClick}
             onCreateTask={handleCreateTask}
+            onTasksLoaded={handleTasksLoaded}
           />
         </div>
       ) : (

@@ -1,18 +1,72 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
-  BookOpen, Award, CheckCircle2, Plus, Clock, ShieldCheck, GraduationCap, Table, Sparkles,
-  Calendar, Search, Check, X, ShieldAlert, Share2,
-  MapPin, UserCheck, BarChart4, Users, Timer, ExternalLink, Trash2, ArrowRight
+  BookOpen,
+  Award,
+  CheckCircle2,
+  Plus,
+  Clock,
+  ShieldCheck,
+  GraduationCap,
+  Calendar,
+  Search,
+  UserCheck,
+  BarChart4,
+  Users,
+  Trash2,
+  ExternalLink,
+  MapPin,
+  Loader2,
+  Sparkles,
+  FileCheck2,
+  Printer,
+  ShieldAlert,
+  PlayCircle,
+  ClipboardCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getStoredSessionToken, getStoredUser } from '@/lib/client-session';
+
+const ADMIN_ROLES = new Set([
+  'super_admin',
+  'superadmin',
+  'admin',
+  'owner',
+  'ceo',
+  'cto',
+  'hr_manager',
+  'hr_executive',
+  'cms_administrator',
+  'management',
+  'manager',
+  'project_manager',
+]);
+
+const CATEGORIES = ['Technical', 'Soft Skills', 'Compliance', 'Leadership', 'Onboarding', 'Operations'];
+const DELIVERY_MODES = ['Self-Paced', 'Live Online', 'In-Person', 'Hybrid'];
+const SKILL_LEVELS = ['beginner', 'intermediate', 'advanced', 'expert'] as const;
+
+interface QuizQuestionDraft {
+  id: number;
+  q: string;
+  options: [string, string, string, string];
+  correct: string;
+}
+
+const emptyQuestion = (id: number): QuizQuestionDraft => ({
+  id,
+  q: '',
+  options: ['', '', '', ''],
+  correct: '',
+});
 
 export default function TrainingAndSkillsPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
@@ -20,1186 +74,2012 @@ export default function TrainingAndSkillsPage() {
   const [isAdmin, setIsAdmin] = useState(false);
 
   const [programs, setPrograms] = useState<any[]>([]);
-  const [enrollments, setEnrollments] = useState<any[]>([]);
-  const [skills, setSkills] = useState<any[]>([]);
-  const [employees, setEmployees] = useState<any[]>([]);
-  const [instructors, setInstructors] = useState<any[]>([]);
-  const [competencies, setCompetencies] = useState<any[]>([]);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
-  const [sessions, setSessions] = useState<any[]>([]);
-  const [certificationsList, setCertificationsList] = useState<any[]>([]);
   const [assessments, setAssessments] = useState<any[]>([]);
-  const [attendanceList, setAttendanceList] = useState<any[]>([]);
+  const [sessions, setSessions] = useState<any[]>([]);
+  const [enrollments, setEnrollments] = useState<any[]>([]);
+  const [employees, setEmployees] = useState<any[]>([]);
+  const [skills, setSkills] = useState<any[]>([]);
+  const [certifications, setCertifications] = useState<any[]>([]);
+  const [companyBranding, setCompanyBranding] = useState<any>({
+    companyName: 'Company',
+    logoUrl: null,
+    stampUrl: null,
+    signatureUrl: null,
+    signatoryName: 'Authorized Signatory',
+    signatoryTitle: 'HR & L&D Director',
+  });
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>('my_learning');
 
-  // Active Tab
-  const [activeTab, setActiveTab] = useState<string>('dashboard');
+  // Filters
+  const [courseSearch, setCourseSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [enrollFilter, setEnrollFilter] = useState('all');
 
-  // Search & Filter for Catalogue
-  const [catalogueSearch, setCatalogueSearch] = useState('');
-  const [catalogueCategoryFilter, setCatalogueCategoryFilter] = useState('All');
+  // Admin: Focused employee for Team Skills & Certs
+  const [selectedEmpId, setSelectedEmpId] = useState<number | null>(null);
 
-  // Course Form (Admin)
+  // Admin: Create Course + Quiz Form
   const [progTitle, setProgTitle] = useState('');
-  const [progDesc, setProgDesc] = useState('');
-  const [progInstructor, setProgInstructor] = useState('');
-  const [progHours, setProgHours] = useState('');
-  const [progCode, setProgCode] = useState('');
   const [progCategory, setProgCategory] = useState('Technical');
-  const [progSubcat, setProgSubcat] = useState('');
-  const [progDifficulty, setProgDifficulty] = useState('Intermediate');
-  const [progAudience, setProgAudience] = useState('');
+  const [progInstructor, setProgInstructor] = useState('');
+  const [progHours, setProgHours] = useState('4');
   const [progMethod, setProgMethod] = useState('Self-Paced');
-  const [progValidity, setProgValidity] = useState('365');
-  const [progCredits, setProgCredits] = useState('2');
-  const [progCostCentre, setProgCostCentre] = useState('');
-  const [progPricing, setProgPricing] = useState('0');
-  const [progPassCriteria, setProgPassCriteria] = useState('70');
+  const [progDesc, setProgDesc] = useState('');
+  const [passPercentage, setPassPercentage] = useState('70');
+  const [quizDrafts, setQuizDrafts] = useState<QuizQuestionDraft[]>([emptyQuestion(1)]);
 
-  // Session Form (Admin)
-  const [selectedCourseId, setSelectedCourseId] = useState<number | null>(null);
-  const [selectedTrainerId, setSelectedTrainerId] = useState<number | null>(null);
+  // Admin: Edit Quiz Modal for existing course
+  const [quizEditProgram, setQuizEditProgram] = useState<any | null>(null);
+  const [editPassPct, setEditPassPct] = useState('70');
+  const [editQuizDrafts, setEditQuizDrafts] = useState<QuizQuestionDraft[]>([emptyQuestion(1)]);
+
+  // Admin: Schedule Session Form
+  const [sessProgId, setSessProgId] = useState<number | 'custom' | null>(null);
+  const [sessCustomTopic, setSessCustomTopic] = useState('');
   const [sessStart, setSessStart] = useState('');
   const [sessEnd, setSessEnd] = useState('');
   const [sessVenue, setSessVenue] = useState('');
   const [sessLink, setSessLink] = useState('');
-  const [sessCapacity, setSessCapacity] = useState('20');
-  const [sessWaitlist, setSessWaitlist] = useState('5');
 
-  // Enrollment Nomination Form (Admin / Employee)
-  const [selectedEmpId, setSelectedEmpId] = useState<number | null>(null);
-  const [selectedProgId, setSelectedProgId] = useState<number | null>(null);
-  const [selectedSessId, setSelectedSessId] = useState<number | null>(null);
-  const [enrolType, setEnrolType] = useState('self');
+  // Admin: Edit Session Modal
+  const [editingSession, setEditingSession] = useState<any | null>(null);
+  const [editSessProgId, setEditSessProgId] = useState<number | 'custom' | null>(null);
+  const [editSessCustomTopic, setEditSessCustomTopic] = useState('');
+  const [editSessStart, setEditSessStart] = useState('');
+  const [editSessEnd, setEditSessEnd] = useState('');
+  const [editSessVenue, setEditSessVenue] = useState('');
+  const [editSessLink, setEditSessLink] = useState('');
 
-  // Skill Competency Framework Form (Admin)
-  const [compDesignation, setCompDesignation] = useState('Software Engineer');
-  const [compSkillName, setCompSkillName] = useState('');
-  const [compRequiredLevel, setCompRequiredLevel] = useState('intermediate');
+  // Admin: Assign Training Form
+  const [assignEmpId, setAssignEmpId] = useState<number | null>(null);
+  const [assignProgId, setAssignProgId] = useState<number | null>(null);
 
-  // Skill Profile Matrix Add Form (Employee / Admin)
+  // Skill Form
   const [skillName, setSkillName] = useState('');
-  const [skillLevel, setSkillLevel] = useState('intermediate');
-  const [skillExp, setSkillExp] = useState('');
+  const [skillLevel, setSkillLevel] = useState<string>('intermediate');
+  const [skillExp, setSkillExp] = useState('1');
 
-  // Instructor Form (Admin)
-  const [instName, setInstName] = useState('');
-  const [instQuals, setInstQuals] = useState('');
-  const [instRate, setInstRate] = useState('50');
-  const [instAvailability, setInstAvailability] = useState('Available');
-
-  // Certification Upload Form (Employee / Admin)
-  const [certEmployeeId, setCertEmployeeId] = useState<number | null>(null);
+  // Certification Form
   const [certName, setCertName] = useState('');
   const [certOrg, setCertOrg] = useState('');
   const [certCredId, setCertCredId] = useState('');
   const [certIssue, setCertIssue] = useState('');
   const [certExpiry, setCertExpiry] = useState('');
 
-  // Database-backed Interactive Exam State
-  const [selectedAssessmentId, setSelectedAssessmentId] = useState<number | null>(null);
-  const [quizActive, setQuizActive] = useState(false);
-  const [quizTimer, setQuizTimer] = useState(60);
-  const [selectedQuizAnswers, setSelectedQuizAnswers] = useState<Record<number, string>>({});
-  const [quizSubmitted, setQuizSubmitted] = useState(false);
-  const [quizScore, setQuizScore] = useState(0);
+  // Employee: Study & Assessment Modal
+  const [learningEnrollment, setLearningEnrollment] = useState<any | null>(null);
+  const [learningStep, setLearningStep] = useState<'study' | 'quiz' | 'result'>('study');
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
+  const [assessmentResult, setAssessmentResult] = useState<any | null>(null);
 
-  useEffect(() => {
-    fetchInitialData();
-  }, []);
+  // Certificate Viewer Modal
+  const [activeCertificate, setActiveCertificate] = useState<any | null>(null);
+  const [downloadingCert, setDownloadingCert] = useState(false);
 
-  const fetchInitialData = async () => {
-    setLoading(true);
-    const token = getStoredSessionToken();
-    const storedUser = getStoredUser();
-
-    let userObj = storedUser;
-    try {
-      const meRes = await fetch('/api/auth/me', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (meRes.ok) {
-        const meData = await meRes.json();
-        if (meData.user) {
-          userObj = meData.user;
-        }
-      }
-    } catch (err) {
-      console.error('Failed to fetch /api/auth/me:', err);
-    }
-
-    setCurrentUser(userObj);
-
-    // Normalize role
-    const rawRole = String(userObj?.role || userObj?.rawRole || '').toLowerCase().replace(/[\s-]+/g, '_');
-    const userIsAdmin = ['super_admin', 'superadmin', 'admin', 'owner', 'ceo', 'hr_manager', 'hr_executive', 'cms_administrator', 'management'].includes(rawRole);
-    const userIsManager = ['manager', 'project_manager'].includes(rawRole);
-    const hasAdminAccess = userIsAdmin || userIsManager;
-    setIsAdmin(hasAdminAccess);
-
-    if (!hasAdminAccess) {
-      setActiveTab('my_learning');
-    } else {
-      setActiveTab('dashboard');
-    }
-
-    let empList: any[] = [];
-    let myEmpId: number | null = null;
-
-    try {
-      const employeesRes = await fetch('/api/employees?limit=1000', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (employeesRes.ok) {
-        const employeesData = await employeesRes.json();
-        empList = employeesData.data || [];
-        setEmployees(empList);
-
-        const myEmp = empList.find((e: any) => 
-          String(e.userId) === String(userObj?.id) || 
-          e.email === userObj?.email || 
-          (userObj?.providerUserId && String(e.userId) === String(userObj.providerUserId)) ||
-          (userObj?.id && String(e.id) === String(userObj.id))
-        );
-
-        if (myEmp) {
-          myEmpId = myEmp.id;
-          setCurrentEmployeeId(myEmp.id);
-        } else if (!hasAdminAccess && empList.length > 0) {
-          myEmpId = empList[0].id;
-          setCurrentEmployeeId(empList[0].id);
-        }
-
-        const initialFocusId = hasAdminAccess ? (empList[0]?.id || null) : myEmpId;
-        if (initialFocusId) {
-          setSelectedEmpId(initialFocusId);
-          setCertEmployeeId(initialFocusId);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to load employees:', err);
-    }
-
-    // Fetch Programs from DB
-    try {
-      const programsRes = await fetch('/api/training/programs', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (programsRes.ok) {
-        const programsData = await programsRes.json();
-        setPrograms(Array.isArray(programsData) ? programsData : []);
-        if (programsData.length > 0) {
-          setSelectedProgId(programsData[0].id);
-          setSelectedCourseId(programsData[0].id);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to load programs:', err);
-    }
-
-    // Fetch Sessions from DB
-    try {
-      const sessionsRes = await fetch('/api/training/sessions', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (sessionsRes.ok) {
-        const sessionsData = await sessionsRes.json();
-        setSessions(Array.isArray(sessionsData) ? sessionsData : []);
-        if (sessionsData.length > 0) {
-          setSelectedSessId(sessionsData[0].id);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to load sessions:', err);
-    }
-
-    // Fetch Competency framework from DB
-    try {
-      const compRes = await fetch('/api/training/competencies', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (compRes.ok) {
-        const compData = await compRes.json();
-        setCompetencies(Array.isArray(compData) ? compData : []);
-      }
-    } catch (err) {
-      console.error('Failed to load competencies:', err);
-    }
-
-    // Fetch Instructors from DB
-    try {
-      const instRes = await fetch('/api/training/instructors', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (instRes.ok) {
-        const instData = await instRes.json();
-        setInstructors(Array.isArray(instData) ? instData : []);
-        if (instData.length > 0) {
-          setSelectedTrainerId(instData[0].id);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to load instructors:', err);
-    }
-
-    // Fetch Assessments from DB
-    try {
-      const assessRes = await fetch('/api/training/assessments', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (assessRes.ok) {
-        const assessData = await assessRes.json();
-        const list = Array.isArray(assessData) ? assessData : [];
-        setAssessments(list);
-        if (list.length > 0) {
-          setSelectedAssessmentId(list[0].id);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to load assessments:', err);
-    }
-
-    // Fetch Attendance records from DB
-    try {
-      const attRes = await fetch('/api/training/attendance', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (attRes.ok) {
-        const attData = await attRes.json();
-        setAttendanceList(Array.isArray(attData) ? attData : []);
-      }
-    } catch (err) {
-      console.error('Failed to load attendance:', err);
-    }
-
-    // Fetch Enrollments, Skills, Certifications
-    const targetEmpId = hasAdminAccess ? (empList[0]?.id || myEmpId) : myEmpId;
-    if (targetEmpId) {
-      await loadEmployeeScopedData(targetEmpId, hasAdminAccess);
-    } else {
-      await fetchAllEnrollments();
-    }
-
-    // Fetch audit logs for admin
-    if (hasAdminAccess) {
-      try {
-        const auditsRes = await fetch('/api/training/audits', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (auditsRes.ok) {
-          const auditsData = await auditsRes.json();
-          setAuditLogs(Array.isArray(auditsData) ? auditsData : []);
-        }
-      } catch (err) {
-        console.error('Failed to load audits:', err);
-      }
-    }
-
-    setLoading(false);
-  };
-
-  const loadEmployeeScopedData = async (empId: number, hasAdminRole: boolean) => {
-    const token = getStoredSessionToken();
-
-    // 1. Fetch skills from DB
-    try {
-      const skillsRes = await fetch(`/api/skills/matrix?employeeId=${empId}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (skillsRes.ok) {
-        const skillsData = await skillsRes.json();
-        setSkills(Array.isArray(skillsData) ? skillsData : []);
-      }
-    } catch {
-      console.error('Failed to load skills matrix');
-    }
-
-    // 2. Fetch certifications from DB table `certifications`
-    try {
-      const certRes = await fetch(`/api/certifications?employeeId=${empId}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (certRes.ok) {
-        const certData = await certRes.json();
-        setCertificationsList(Array.isArray(certData) ? certData : []);
-      }
-    } catch {
-      console.error('Failed to load certifications');
-    }
-
-    // 3. Fetch enrollments from DB
-    try {
-      const url = hasAdminRole 
-        ? `/api/training/enrollments` 
-        : `/api/training/enrollments?employeeId=${empId}`;
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setEnrollments(Array.isArray(data) ? data : []);
-      }
-    } catch {
-      console.error('Failed to load enrollments');
-    }
-  };
-
-  const fetchAllEnrollments = async () => {
+  const urlToPngDataUri = async (url?: string | null): Promise<string | null> => {
+    if (!url) return null;
+    if (url.startsWith('data:image/')) return url;
     try {
       const token = getStoredSessionToken();
-      const res = await fetch('/api/training/enrollments', {
-        headers: { Authorization: `Bearer ${token}` }
+      const target = url.startsWith('/api/') && token && !url.includes('token=')
+        ? `${url}${url.includes('?') ? '&' : '?'}inline=1`
+        : url;
+      const res = await fetch(target, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        credentials: 'include',
       });
-      if (res.ok) {
-        const data = await res.json();
-        setEnrollments(Array.isArray(data) ? data : []);
-      }
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      const dataUrl: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      // Normalize to PNG via canvas so jsPDF always accepts it cleanly
+      return await new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth || 200;
+          c.height = img.naturalHeight || 200;
+          const ctx = c.getContext('2d');
+          if (!ctx) return resolve(dataUrl);
+          ctx.drawImage(img, 0, 0);
+          resolve(c.toDataURL('image/png'));
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
     } catch {
-      console.error('Failed to fetch enrollments');
+      return null;
+    }
+  };
+
+  const handleDownloadCertificatePdf = async () => {
+    if (!activeCertificate) return;
+    setDownloadingCert(true);
+    try {
+      const { jsPDF } = await import('jspdf');
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const W = 297;
+      const H = 210;
+      const cx = W / 2;
+
+      const [logoData, stampData, sigData] = await Promise.all([
+        urlToPngDataUri(activeCertificate.branding?.logoUrl),
+        urlToPngDataUri(activeCertificate.branding?.stampUrl),
+        urlToPngDataUri(activeCertificate.branding?.signatureUrl),
+      ]);
+
+      // Background
+      doc.setFillColor(255, 254, 250); // #FFFEFA
+      doc.rect(0, 0, W, H, 'F');
+
+      // Outer Navy Border
+      doc.setDrawColor(7, 26, 77); // #071A4D
+      doc.setLineWidth(2.4);
+      doc.rect(10, 10, W - 20, H - 20);
+
+      // Inner Gold Border
+      doc.setDrawColor(197, 155, 39); // #C59B27
+      doc.setLineWidth(0.7);
+      doc.rect(14, 14, W - 28, H - 28);
+
+      // Corner Gold Accents
+      doc.setFillColor(197, 155, 39);
+      [[14, 14], [W - 18, 14], [14, H - 18], [W - 18, H - 18]].forEach(([x, y]) => {
+        doc.rect(x, y, 4, 4, 'F');
+      });
+
+      // Top: Company Logo & Name
+      const companyName = String(activeCertificate.branding?.companyName || 'COMPANY').toUpperCase();
+      let headerY = 30;
+      if (logoData) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(14);
+        const textW = doc.getTextWidth(companyName);
+        const logoSize = 12;
+        const totalW = logoSize + 4 + textW;
+        const startX = cx - totalW / 2;
+        try {
+          doc.addImage(logoData, 'PNG', startX, headerY - 8.5, logoSize, logoSize);
+        } catch {}
+        doc.setTextColor(7, 26, 77);
+        doc.text(companyName, startX + logoSize + 4, headerY);
+      } else {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(15);
+        doc.setTextColor(7, 26, 77);
+        doc.text(companyName, cx, headerY, { align: 'center' });
+      }
+
+      // Gold divider under company name
+      doc.setDrawColor(197, 155, 39);
+      doc.setLineWidth(0.8);
+      doc.line(cx - 20, 36, cx + 20, 36);
+
+      // Title
+      doc.setFont('times', 'bold');
+      doc.setFontSize(32);
+      doc.setTextColor(7, 26, 77);
+      doc.text('CERTIFICATE', cx, 55, { align: 'center' });
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.setTextColor(184, 134, 11); // #B8860B
+      doc.text('O F   C O M P L E T I O N', cx, 63, { align: 'center' });
+
+      // Presented to
+      doc.setFont('times', 'italic');
+      doc.setFontSize(11);
+      doc.setTextColor(100, 116, 139);
+      doc.text('This certificate is proudly presented to', cx, 77, { align: 'center' });
+
+      // Recipient Name
+      const recipientName = String(activeCertificate.recipientName || 'Employee');
+      doc.setFont('times', 'bold');
+      doc.setFontSize(28);
+      doc.setTextColor(7, 26, 77);
+      doc.text(recipientName, cx, 93, { align: 'center' });
+
+      const nameLineW = Math.max(70, Math.min(150, doc.getTextWidth(recipientName) + 24));
+      doc.setDrawColor(197, 155, 39);
+      doc.setLineWidth(0.7);
+      doc.line(cx - nameLineW / 2, 97, cx + nameLineW / 2, 97);
+
+      // Description + Course Name
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(10.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        'for successfully completing the corporate training program & passing the required assessment for',
+        cx,
+        109,
+        { align: 'center' }
+      );
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(15);
+      doc.setTextColor(15, 23, 42);
+      const courseLines = doc.splitTextToSize(String(activeCertificate.courseName || ''), 210);
+      doc.text(courseLines, cx, 120, { align: 'center' });
+
+      if (activeCertificate.score !== undefined && activeCertificate.score !== null) {
+        const scoreY = 120 + courseLines.length * 7 + 4;
+        const scoreText = `Assessment Score: ${activeCertificate.score}%`;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        const pillW = doc.getTextWidth(scoreText) + 12;
+        doc.setFillColor(236, 253, 245);
+        doc.setDrawColor(167, 243, 208);
+        doc.roundedRect(cx - pillW / 2, scoreY - 5, pillW, 7.5, 3.5, 3.5, 'FD');
+        doc.setTextColor(4, 120, 87);
+        doc.text(scoreText, cx, scoreY, { align: 'center' });
+      }
+
+      // Footer Divider
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.4);
+      doc.line(24, 154, W - 24, 154);
+
+      // Footer Left: Issue Date & Certificate ID
+      const formattedDate = activeCertificate.issueDate
+        ? new Date(activeCertificate.issueDate).toLocaleDateString('en-GB', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          })
+        : '—';
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Issue Date:', 26, 170);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(30, 41, 59);
+      doc.text(formattedDate, 46, 170);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(100, 116, 139);
+      doc.text('Certificate ID:', 26, 178);
+      doc.setFont('courier', 'bold');
+      doc.setTextColor(7, 26, 77);
+      doc.text(String(activeCertificate.credentialId || ''), 51, 178);
+
+      // Footer Center: Stamp
+      if (stampData) {
+        try {
+          doc.addImage(stampData, 'PNG', cx - 12, 158, 24, 24);
+        } catch {}
+      }
+
+      // Footer Right: Signature
+      const sigX = W - 58;
+      if (sigData) {
+        try {
+          doc.addImage(sigData, 'PNG', sigX - 18, 157, 36, 14);
+        } catch {}
+      }
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.5);
+      doc.line(sigX - 28, 173, sigX + 28, 173);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(15, 23, 42);
+      doc.text(String(activeCertificate.branding?.signatoryName || 'Authorized Signatory'), sigX, 179, { align: 'center' });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text(String(activeCertificate.branding?.signatoryTitle || 'HR & L&D Director'), sigX, 184.5, { align: 'center' });
+
+      const safeName = recipientName.replace(/[^a-zA-Z0-9_-]/g, '_');
+      doc.save(`Certificate_${safeName}_${activeCertificate.credentialId}.pdf`);
+      toast.success('Certificate PDF downloaded!');
+    } catch (err) {
+      console.error('Certificate PDF error:', err);
+      toast.error('Failed to generate certificate PDF');
+    } finally {
+      setDownloadingCert(false);
+    }
+  };
+
+  // Certificate Verification Tab
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<any | null>(null);
+
+  const authHeaders = () => {
+    const token = getStoredSessionToken();
+    return {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  };
+
+  useEffect(() => {
+    void loadInitialData();
+  }, []);
+
+  const loadEmployeeScopedData = async (empId: number | null, adminMode: boolean) => {
+    const headers = authHeaders();
+    const enrollUrl = adminMode
+      ? '/api/training/enrollments'
+      : empId
+        ? `/api/training/enrollments?employeeId=${empId}`
+        : null;
+
+    const [enrollRes, skillsRes, certsRes] = await Promise.all([
+      enrollUrl ? fetch(enrollUrl, { headers, credentials: 'include' }) : Promise.resolve(null),
+      empId ? fetch(`/api/skills/matrix?employeeId=${empId}`, { headers, credentials: 'include' }) : Promise.resolve(null),
+      empId ? fetch(`/api/certifications?employeeId=${empId}`, { headers, credentials: 'include' }) : Promise.resolve(null),
+    ]);
+
+    if (enrollRes?.ok) {
+      const data = await enrollRes.json();
+      setEnrollments(Array.isArray(data) ? data : []);
+    }
+    if (skillsRes?.ok) {
+      const data = await skillsRes.json();
+      setSkills(Array.isArray(data) ? data : []);
+    }
+    if (certsRes?.ok) {
+      const data = await certsRes.json();
+      setCertifications(Array.isArray(data) ? data : []);
+    }
+  };
+
+  const loadInitialData = async () => {
+    setLoading(true);
+    try {
+      const headers = authHeaders();
+      let userObj = getStoredUser();
+
+      const [meRes, empRes, progRes, assessRes, sessRes, settingsRes] = await Promise.all([
+        fetch('/api/auth/me', { headers, credentials: 'include' }),
+        fetch('/api/employees?limit=500', { headers, credentials: 'include' }),
+        fetch('/api/training/programs', { headers, credentials: 'include' }),
+        fetch('/api/training/assessments', { headers, credentials: 'include' }),
+        fetch('/api/training/sessions', { headers, credentials: 'include' }),
+        fetch('/api/company-settings', { headers, credentials: 'include' }),
+      ]);
+
+      if (meRes.ok) {
+        const meData = await meRes.json();
+        if (meData?.user) userObj = meData.user;
+      }
+      setCurrentUser(userObj);
+
+      if (settingsRes.ok) {
+        const sJson = await settingsRes.json();
+        const s = sJson?.data || {};
+        setCompanyBranding({
+          companyName: s.companyName || 'Company',
+          logoUrl: s.logoUrl || null,
+          stampUrl: s.stampUrl || null,
+          signatureUrl: s.digitalSignatureUrl || null,
+          signatoryName: s.signatoryName || 'Authorized Signatory',
+          signatoryTitle: s.signatoryTitle || 'HR & L&D Director',
+        });
+      }
+
+      const rawRole = String(userObj?.role || userObj?.rawRole || '')
+        .toLowerCase()
+        .replace(/[\s-]+/g, '_');
+      const adminMode = ADMIN_ROLES.has(rawRole);
+      setIsAdmin(adminMode);
+      setActiveTab(adminMode ? 'overview' : 'my_learning');
+
+      let myEmpId: number | null = null;
+      let empList: any[] = [];
+      if (empRes.ok) {
+        const empJson = await empRes.json();
+        empList = Array.isArray(empJson) ? empJson : empJson?.data || [];
+        setEmployees(empList);
+
+        const userEmail = String(userObj?.email || '').toLowerCase().trim();
+        const matched =
+          (userEmail &&
+            empList.find(
+              (e: any) =>
+                String(e.email || '').toLowerCase().trim() === userEmail ||
+                String(e.workEmail || '').toLowerCase().trim() === userEmail ||
+                String(e.officeEmail || '').toLowerCase().trim() === userEmail
+            )) ||
+          (userObj?.providerUserId &&
+            empList.find((e: any) => String(e.userId) === String(userObj.providerUserId))) ||
+          (userObj?.id && empList.find((e: any) => String(e.userId) === String(userObj.id)));
+
+        if (matched) {
+          myEmpId = matched.id;
+          setCurrentEmployeeId(matched.id);
+        }
+      }
+
+      if (progRes.ok) {
+        const progs = await progRes.json();
+        const list = Array.isArray(progs) ? progs : [];
+        setPrograms(list);
+        if (list.length > 0) {
+          setAssignProgId(list[0].id);
+          setSessProgId(list[0].id);
+        }
+      }
+
+      if (assessRes.ok) {
+        const aData = await assessRes.json();
+        setAssessments(Array.isArray(aData) ? aData : []);
+      }
+
+      if (sessRes.ok) {
+        const sess = await sessRes.json();
+        setSessions(Array.isArray(sess) ? sess : []);
+      }
+
+      const focusEmpId = adminMode ? (empList[0]?.id ?? null) : myEmpId;
+      setSelectedEmpId(focusEmpId);
+      setAssignEmpId(empList[0]?.id ?? null);
+
+      await loadEmployeeScopedData(focusEmpId, adminMode);
+    } catch (err) {
+      console.error('Training module load error:', err);
+      toast.error('Failed to load Training & Skills data');
+    } finally {
+      setLoading(false);
     }
   };
 
   const handleEmployeeFocusChange = async (empId: number) => {
     setSelectedEmpId(empId);
-    setCertEmployeeId(empId);
     await loadEmployeeScopedData(empId, isAdmin);
   };
 
-  // 1. Create Program catalogue course (Admin)
-  const createProgram = async (e: React.FormEvent) => {
+  const validateQuizQuestions = (drafts: QuizQuestionDraft[]) => {
+    const cleaned = drafts
+      .filter((d) => d.q.trim().length > 0)
+      .map((d, i) => ({
+        id: i + 1,
+        q: d.q.trim(),
+        options: d.options.map((o) => o.trim()).filter(Boolean),
+        correct: d.correct.trim(),
+      }));
+
+    for (const item of cleaned) {
+      if (item.options.length < 2) {
+        throw new Error(`Question "${item.q}" needs at least 2 options`);
+      }
+      if (!item.correct || !item.options.includes(item.correct)) {
+        throw new Error(`Select a valid correct answer for "${item.q}"`);
+      }
+    }
+    return cleaned;
+  };
+
+  // --- Admin: Create Course + Assessment Test ---
+  const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!progTitle) return;
+    if (!progTitle.trim()) return toast.error('Course title is required');
+    if (!progDesc.trim()) return toast.error('Study material / course content is required so employees can learn');
+
+    let validQuestions: any[] = [];
     try {
-      setSubmitting(true);
-      const token = getStoredSessionToken();
+      validQuestions = validateQuizQuestions(quizDrafts);
+      if (validQuestions.length === 0) {
+        return toast.error('Add at least 1 test question so employees must pass an assessment to complete the course');
+      }
+    } catch (err: any) {
+      return toast.error(err.message);
+    }
+
+    setSubmitting(true);
+    try {
       const res = await fetch('/api/training/programs', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        headers: authHeaders(),
+        credentials: 'include',
         body: JSON.stringify({
-          title: progTitle,
-          description: progDesc,
-          instructor: progInstructor,
-          durationHours: progHours ? Number(progHours) : null,
-          code: progCode,
+          title: progTitle.trim(),
           category: progCategory,
-          subcategory: progSubcat,
-          difficultyLevel: progDifficulty,
-          targetAudience: progAudience,
+          instructor: progInstructor.trim() || 'Internal Trainer',
+          durationHours: Number(progHours) || 1,
           deliveryMethod: progMethod,
-          validityPeriod: Number(progValidity),
-          ceCredits: Number(progCredits),
-          costCentre: progCostCentre,
-          pricing: Number(progPricing),
-          passingCriteria: Number(progPassCriteria)
-        })
+          description: progDesc.trim(),
+          passingCriteria: Number(passPercentage) || 70,
+        }),
       });
-      if (res.ok) {
-        toast.success('Course published to catalogue successfully!');
-        setProgTitle('');
-        setProgDesc('');
-        setProgInstructor('');
-        setProgHours('');
-        setProgCode('');
-        setProgSubcat('');
-        setProgCostCentre('');
-        await logAuditEvent('CoursePublished', { title: progTitle, code: progCode });
-        const progsRes = await fetch('/api/training/programs', { headers: { Authorization: `Bearer ${token}` } });
-        if (progsRes.ok) setPrograms(await progsRes.json());
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        toast.error(errData.message || 'Failed to publish course program');
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.message || 'Failed to create course');
       }
-    } catch {
-      toast.error('Connection error');
+      const created = await res.json();
+
+      // Save assessment questions for this course
+      const assessRes = await fetch('/api/training/assessments', {
+        method: 'POST',
+        headers: authHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({
+          programId: created.id,
+          title: `${created.title} - Final Assessment`,
+          durationMinutes: 30,
+          passPercentage: Number(passPercentage) || 70,
+          questions: validQuestions,
+        }),
+      });
+      if (assessRes.ok) {
+        const createdAssess = await assessRes.json();
+        setAssessments((prev) => [createdAssess, ...prev]);
+      }
+
+      setPrograms((prev) => [created, ...prev]);
+      if (!assignProgId) setAssignProgId(created.id);
+      if (!sessProgId) setSessProgId(created.id);
+      setProgTitle('');
+      setProgInstructor('');
+      setProgHours('4');
+      setProgDesc('');
+      setPassPercentage('70');
+      setQuizDrafts([emptyQuestion(1)]);
+      toast.success('Course & assessment test created!');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not create course');
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Delete Course (Admin)
-  const deleteProgram = async (id: number, title: string) => {
-    if (!confirm(`Are you sure you want to remove "${title}" from the catalogue?`)) return;
+  const openEditQuizModal = (program: any) => {
+    const existing = assessments.find((a) => Number(a.program_id) === Number(program.id));
+    setQuizEditProgram(program);
+    setEditPassPct(String(existing?.pass_percentage || program.passing_criteria || 70));
+    if (existing?.questions && Array.isArray(existing.questions) && existing.questions.length > 0) {
+      setEditQuizDrafts(
+        existing.questions.map((q: any, idx: number) => ({
+          id: idx + 1,
+          q: q.q || '',
+          options: [
+            q.options?.[0] || '',
+            q.options?.[1] || '',
+            q.options?.[2] || '',
+            q.options?.[3] || '',
+          ],
+          correct: q.correct || '',
+        }))
+      );
+    } else {
+      setEditQuizDrafts([emptyQuestion(1)]);
+    }
+  };
+
+  const handleSaveQuizForProgram = async () => {
+    if (!quizEditProgram) return;
+    let validQuestions: any[] = [];
     try {
-      const token = getStoredSessionToken();
+      validQuestions = validateQuizQuestions(editQuizDrafts);
+      if (validQuestions.length === 0) {
+        return toast.error('Add at least 1 valid question');
+      }
+    } catch (err: any) {
+      return toast.error(err.message);
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/training/assessments', {
+        method: 'POST',
+        headers: authHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({
+          programId: quizEditProgram.id,
+          title: `${quizEditProgram.title} - Final Assessment`,
+          durationMinutes: 30,
+          passPercentage: Number(editPassPct) || 70,
+          questions: validQuestions,
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to save test');
+      const saved = await res.json();
+      setAssessments((prev) => {
+        const rest = prev.filter((a) => Number(a.program_id) !== Number(quizEditProgram.id));
+        return [saved, ...rest];
+      });
+      setQuizEditProgram(null);
+      toast.success('Course test updated!');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not save test');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteCourse = async (id: number) => {
+    try {
       const res = await fetch(`/api/training/programs?id=${id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
+        headers: authHeaders(),
+        credentials: 'include',
       });
-      if (res.ok) {
-        toast.success('Course removed from catalogue');
-        setPrograms(prev => prev.filter(p => p.id !== id));
-      } else {
-        toast.error('Failed to remove course');
-      }
+      if (!res.ok) throw new Error('Delete failed');
+      setPrograms((prev) => prev.filter((p) => p.id !== id));
+      toast.success('Course removed');
     } catch {
-      toast.error('Connection error');
+      toast.error('Could not delete course');
     }
   };
 
-  // 2. Create class session (Admin)
-  const createSession = async (e: React.FormEvent) => {
+  // --- Admin: Schedule Session ---
+  const handleScheduleSession = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCourseId || !sessStart || !sessEnd) return;
+    const isCustom = sessProgId === 'custom' || !sessProgId;
+    if (isCustom && !sessCustomTopic.trim()) {
+      return toast.error('Please select a course or enter a custom session topic');
+    }
+    if (!sessStart || !sessEnd) {
+      return toast.error('Start time and end time are required');
+    }
+    setSubmitting(true);
     try {
-      setSubmitting(true);
-      const token = getStoredSessionToken();
       const res = await fetch('/api/training/sessions', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        headers: authHeaders(),
+        credentials: 'include',
         body: JSON.stringify({
-          programId: selectedCourseId,
-          trainerId: selectedTrainerId,
+          programId: sessProgId === 'custom' ? null : sessProgId,
+          customTopic: sessProgId === 'custom' ? sessCustomTopic.trim() : undefined,
           startDate: new Date(sessStart).toISOString(),
           endDate: new Date(sessEnd).toISOString(),
-          venue: sessVenue,
-          meetingLink: sessLink,
-          capacity: Number(sessCapacity),
-          waitlistLimit: Number(sessWaitlist)
-        })
+          venue: sessVenue.trim() || null,
+          meetingLink: sessLink.trim() || null,
+        }),
       });
-      if (res.ok) {
-        toast.success('Session scheduled successfully!');
-        setSessStart('');
-        setSessEnd('');
-        setSessVenue('');
-        setSessLink('');
-        await logAuditEvent('SessionCreated', { courseId: selectedCourseId, venue: sessVenue });
-        const sessRes = await fetch('/api/training/sessions', { headers: { Authorization: `Bearer ${token}` } });
-        if (sessRes.ok) setSessions(await sessRes.json());
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        toast.error(errData.message || 'Failed to create session');
-      }
-    } catch {
-      toast.error('Connection error');
+      if (!res.ok) throw new Error('Failed to schedule session');
+      const created = await res.json();
+      setSessions((prev) => [...prev, created]);
+      setSessCustomTopic('');
+      setSessStart('');
+      setSessEnd('');
+      setSessVenue('');
+      setSessLink('');
+      toast.success('Training session scheduled');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to schedule session');
     } finally {
       setSubmitting(false);
     }
   };
 
-  // 3. Nominate Employee (Admin)
-  const enrollEmployee = async (e: React.FormEvent) => {
+  const toLocalInputString = (isoStr?: string | null) => {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const openEditSessionModal = (session: any) => {
+    setEditingSession(session);
+    setEditSessProgId(session.program_id ? Number(session.program_id) : 'custom');
+    setEditSessCustomTopic('');
+    setEditSessStart(toLocalInputString(session.start_date));
+    setEditSessEnd(toLocalInputString(session.end_date));
+    setEditSessVenue(session.venue || '');
+    setEditSessLink(session.meeting_link || '');
+  };
+
+  const handleUpdateSession = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmpId || !selectedProgId) return;
+    if (!editingSession) return;
+    const isCustom = editSessProgId === 'custom' || !editSessProgId;
+    if (isCustom && !editSessCustomTopic.trim()) {
+      return toast.error('Please select a course or enter a custom topic');
+    }
+    if (!editSessStart || !editSessEnd) {
+      return toast.error('Start time and end time are required');
+    }
+    setSubmitting(true);
     try {
-      setSubmitting(true);
-      const token = getStoredSessionToken();
-      const res = await fetch('/api/training/enrollments', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+      const res = await fetch('/api/training/sessions', {
+        method: 'PUT',
+        headers: authHeaders(),
+        credentials: 'include',
         body: JSON.stringify({
-          programId: selectedProgId,
-          employeeId: selectedEmpId,
-          sessionId: selectedSessId || null,
-          status: 'enrolled',
-          progressPercentage: 0,
-          enrolmentType: enrolType
-        })
+          id: editingSession.id,
+          programId: editSessProgId === 'custom' ? null : editSessProgId,
+          customTopic: editSessProgId === 'custom' ? editSessCustomTopic.trim() : undefined,
+          startDate: new Date(editSessStart).toISOString(),
+          endDate: new Date(editSessEnd).toISOString(),
+          venue: editSessVenue.trim() || null,
+          meetingLink: editSessLink.trim() || null,
+        }),
       });
-      if (res.ok) {
-        toast.success('Employee enrolled successfully!');
-        await logAuditEvent('EmployeeEnrolled', { employeeId: selectedEmpId, courseId: selectedProgId });
-        await loadEmployeeScopedData(selectedEmpId, isAdmin);
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        toast.error(errData.message || 'Failed to enroll employee');
-      }
-    } catch {
-      toast.error('Connection error');
+      if (!res.ok) throw new Error('Failed to update session');
+      const updated = await res.json();
+      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setEditingSession(null);
+      toast.success('Session updated');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not update session');
     } finally {
       setSubmitting(false);
     }
   };
 
-  // 3b. Self-Enroll in Course (Employee)
-  const selfEnroll = async (programId: number) => {
-    const empId = currentEmployeeId || selectedEmpId;
-    if (!empId) {
-      toast.error('Employee profile not identified. Please contact administrator.');
-      return;
-    }
+  const handleDeleteSession = async (id: number) => {
     try {
-      setSubmitting(true);
-      const token = getStoredSessionToken();
+      const res = await fetch(`/api/training/sessions?id=${id}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+        credentials: 'include',
+      });
+      if (!res.ok) throw new Error('Failed');
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+      toast.success('Session cancelled');
+    } catch {
+      toast.error('Could not delete session');
+    }
+  };
+
+  // --- Assign / Self-Enroll ---
+  const handleEnrollOrAssign = async (programId: number, empId: number | null, mode: 'assigned' | 'self') => {
+    if (!empId) return toast.error('Employee profile not found');
+    const already = enrollments.some(
+      (en) => Number(en.program_id) === Number(programId) && Number(en.employee_id) === Number(empId)
+    );
+    if (already) {
+      return toast.info(mode === 'self' ? 'You are already enrolled in this course' : 'Employee is already assigned');
+    }
+
+    setSubmitting(true);
+    try {
       const res = await fetch('/api/training/enrollments', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        headers: authHeaders(),
+        credentials: 'include',
         body: JSON.stringify({
           programId,
           employeeId: empId,
-          status: 'in_progress',
+          status: 'enrolled',
           progressPercentage: 0,
-          enrolmentType: 'self'
-        })
+          enrolmentType: mode,
+        }),
       });
-      if (res.ok) {
-        toast.success('Successfully enrolled in course! You can now start learning.');
-        await loadEmployeeScopedData(empId, isAdmin);
-        setActiveTab('my_learning');
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        toast.error(errData.message || 'Failed to enroll');
-      }
-    } catch {
-      toast.error('Connection error');
+      if (!res.ok) throw new Error('Enrollment failed');
+      const created = await res.json();
+      setEnrollments((prev) => [created, ...prev]);
+      toast.success(mode === 'assigned' ? 'Training assigned to employee' : 'Enrolled in course');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not enroll');
     } finally {
       setSubmitting(false);
     }
   };
 
-  // 4. Competency Framework Requirement (Admin)
-  const createCompetencyRule = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!compSkillName || !compDesignation) return;
+  const handleDeleteEnrollment = async (id: number) => {
     try {
-      setSubmitting(true);
-      const token = getStoredSessionToken();
-      const res = await fetch('/api/training/competencies', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          designation: compDesignation,
-          skillName: compSkillName,
-          requiredLevel: compRequiredLevel
-        })
-      });
-      if (res.ok) {
-        toast.success('Designation competency rule registered!');
-        setCompSkillName('');
-        await logAuditEvent('CompetencyValidated', { designation: compDesignation, skill: compSkillName });
-        const compRes = await fetch('/api/training/competencies', { headers: { Authorization: `Bearer ${token}` } });
-        if (compRes.ok) setCompetencies(await compRes.json());
-      } else {
-        toast.error('Failed to save competency rule');
-      }
-    } catch {
-      toast.error('Connection error');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // 5. Add Skill Matrix records (Employee & Admin)
-  const addSkill = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const targetId = isAdmin ? selectedEmpId : (currentEmployeeId || selectedEmpId);
-    if (!skillName || !targetId) return;
-    try {
-      setSubmitting(true);
-      const token = getStoredSessionToken();
-      const res = await fetch('/api/skills/matrix', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          employeeId: targetId,
-          skillName,
-          proficiencyLevel: skillLevel,
-          yearsOfExperience: skillExp ? Number(skillExp) : 0
-        })
-      });
-      if (res.ok) {
-        toast.success('Skill added to matrix successfully!');
-        setSkillName('');
-        setSkillExp('');
-        await logAuditEvent('SkillUpdated', { employeeId: targetId, skill: skillName });
-        const skillsRes = await fetch(`/api/skills/matrix?employeeId=${targetId}`, { headers: { Authorization: `Bearer ${token}` } });
-        if (skillsRes.ok) setSkills(await skillsRes.json());
-      } else {
-        toast.error('Failed to save skill entry');
-      }
-    } catch {
-      toast.error('Connection error');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // Delete Skill from Matrix
-  const deleteSkill = async (id: number, name: string) => {
-    try {
-      const token = getStoredSessionToken();
-      const res = await fetch(`/api/skills/matrix?id=${id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        toast.success(`Removed "${name}" from skills matrix`);
-        setSkills(prev => prev.filter(s => s.id !== id));
-      } else {
-        toast.error('Failed to delete skill');
-      }
-    } catch {
-      toast.error('Connection error');
-    }
-  };
-
-  // 6. Add Instructor Registry (Admin)
-  const addInstructor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!instName) return;
-    try {
-      setSubmitting(true);
-      const token = getStoredSessionToken();
-      const res = await fetch('/api/training/instructors', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          name: instName,
-          qualifications: instQuals,
-          hourlyRate: Number(instRate),
-          availability: instAvailability
-        })
-      });
-      if (res.ok) {
-        toast.success('Instructor registered in directory!');
-        setInstName('');
-        setInstQuals('');
-        await logAuditEvent('TrainerAssigned', { name: instName });
-        const instRes = await fetch('/api/training/instructors', { headers: { Authorization: `Bearer ${token}` } });
-        if (instRes.ok) setInstructors(await instRes.json());
-      } else {
-        toast.error('Failed to register instructor');
-      }
-    } catch {
-      toast.error('Connection error');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // 7. Save Certification to DB table `certifications` (Employee & Admin)
-  const saveCertification = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const targetId = isAdmin ? certEmployeeId : (currentEmployeeId || selectedEmpId);
-    if (!certName || !targetId || !certOrg) {
-      toast.error('Please enter certification name, issuing organization, and select employee.');
-      return;
-    }
-    try {
-      setSubmitting(true);
-      const token = getStoredSessionToken();
-      
-      const res = await fetch('/api/certifications', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          employeeId: targetId,
-          name: certName,
-          issuingOrganization: certOrg,
-          credentialId: certCredId || null,
-          issueDate: certIssue || null,
-          expiryDate: certExpiry || null,
-          verificationStatus: 'verified'
-        })
-      });
-      if (res.ok) {
-        toast.success('Accreditation logged to database successfully!');
-        setCertName('');
-        setCertOrg('');
-        setCertCredId('');
-        setCertExpiry('');
-        setCertIssue('');
-        await logAuditEvent('CertificateIssued', { employeeId: targetId, certName });
-        const certRes = await fetch(`/api/certifications?employeeId=${targetId}`, { headers: { Authorization: `Bearer ${token}` } });
-        if (certRes.ok) setCertificationsList(await certRes.json());
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        toast.error(errData.message || 'Failed to log certification');
-      }
-    } catch {
-      toast.error('Connection error');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // Delete Certification
-  const deleteCertification = async (id: number, name: string) => {
-    try {
-      const token = getStoredSessionToken();
-      const res = await fetch(`/api/certifications?id=${id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        toast.success(`Certification "${name}" removed`);
-        setCertificationsList(prev => prev.filter(c => c.id !== id));
-      } else {
-        toast.error('Failed to remove certification');
-      }
-    } catch {
-      toast.error('Connection error');
-    }
-  };
-
-  // 8. Timed Exam Suite backed by Supabase `training_assessments`
-  const activeAssessment = assessments.find(a => a.id === selectedAssessmentId) || assessments[0] || null;
-  const assessmentQuestions = Array.isArray(activeAssessment?.questions) ? activeAssessment.questions : [];
-
-  const startQuiz = () => {
-    if (!activeAssessment || assessmentQuestions.length === 0) {
-      toast.error('No assessment questions found in database for this paper.');
-      return;
-    }
-    setQuizActive(true);
-    setQuizTimer((activeAssessment.duration_minutes || 15) * 60);
-    setSelectedQuizAnswers({});
-    setQuizSubmitted(false);
-    toast.success(`Exam session initiated! Duration: ${activeAssessment.duration_minutes || 15} minutes.`);
-  };
-
-  useEffect(() => {
-    if (!quizActive || quizSubmitted) return;
-    const interval = setInterval(() => {
-      setQuizTimer(prev => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          evaluateQuiz();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [quizActive, quizSubmitted, selectedQuizAnswers, activeAssessment]);
-
-  const selectQuizAnswer = (qId: number, option: string) => {
-    setSelectedQuizAnswers(prev => ({ ...prev, [qId]: option }));
-  };
-
-  const evaluateQuiz = async () => {
-    setQuizSubmitted(true);
-    let correctCount = 0;
-    assessmentQuestions.forEach((q: any) => {
-      if (selectedQuizAnswers[q.id] === q.correct) {
-        correctCount++;
-      }
-    });
-    const passCriteria = activeAssessment?.pass_percentage || 70;
-    const finalScore = assessmentQuestions.length > 0 
-      ? Math.min(Math.round((correctCount / assessmentQuestions.length) * 100), 100) 
-      : 0;
-    setQuizScore(finalScore);
-
-    const targetId = isAdmin ? (selectedEmpId || currentEmployeeId) : currentEmployeeId;
-
-    if (finalScore >= passCriteria) {
-      toast.success(`Exam Passed! Score: ${finalScore}%. Issuing digital certification into database.`);
-      await logAuditEvent('AssessmentPassed', { assessmentId: activeAssessment?.id, score: finalScore });
-
-      if (targetId && activeAssessment) {
-        try {
-          const token = getStoredSessionToken();
-          await fetch('/api/certifications', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`
-            },
-            body: JSON.stringify({
-              employeeId: targetId,
-              name: `${activeAssessment.title} Certified`,
-              issuingOrganization: 'Techsonance Learning Academy',
-              credentialId: `TS-CERT-${Date.now().toString().slice(-6)}`,
-              issueDate: new Date().toISOString().split('T')[0],
-              expiryDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-              verificationStatus: 'verified'
-            })
-          });
-          const certRes = await fetch(`/api/certifications?employeeId=${targetId}`, { headers: { Authorization: `Bearer ${token}` } });
-          if (certRes.ok) setCertificationsList(await certRes.json());
-        } catch (err) {
-          console.error('Failed to auto-issue certificate:', err);
-        }
-      }
-    } else {
-      toast.error(`Exam Not Passed. Score: ${finalScore}%. Passing criteria: ${passCriteria}%.`);
-      await logAuditEvent('AssessmentFailed', { assessmentId: activeAssessment?.id, score: finalScore });
-    }
-  };
-
-  // Audit logger utility helper
-  const logAuditEvent = async (action: string, details: any) => {
-    try {
-      const token = getStoredSessionToken();
-      await fetch('/api/training/audits', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({ action, details })
-      });
-    } catch (err) {
-      console.error("Failed to log audit event:", err);
-    }
-  };
-
-  // Update Enrollment Progress
-  const updateEnrollmentProgress = async (id: number, currentProgress: number, isComplete: boolean) => {
-    const nextProgress = isComplete ? 100 : Math.min(currentProgress + 25, 100);
-    const status = nextProgress === 100 ? 'completed' : 'in_progress';
-    try {
-      const token = getStoredSessionToken();
-      const res = await fetch('/api/training/enrollments', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({ id, status, progressPercentage: nextProgress })
-      });
-      if (res.ok) {
-        toast.success(`Progress updated to ${nextProgress}%!`);
-        await logAuditEvent('SessionCompleted', { enrollmentId: id, progress: nextProgress });
-        const targetId = isAdmin ? selectedEmpId : currentEmployeeId;
-        if (targetId) await loadEmployeeScopedData(targetId, isAdmin);
-      } else {
-        toast.error('Failed to update progress');
-      }
-    } catch {
-      toast.error('Connection error');
-    }
-  };
-
-  // Delete Enrollment (Admin)
-  const deleteEnrollment = async (id: number) => {
-    if (!confirm('Are you sure you want to remove this enrollment record?')) return;
-    try {
-      const token = getStoredSessionToken();
       const res = await fetch(`/api/training/enrollments?id=${id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
+        headers: authHeaders(),
+        credentials: 'include',
       });
-      if (res.ok) {
-        toast.success('Enrollment deleted successfully');
-        setEnrollments(prev => prev.filter(e => e.id !== id));
-      } else {
-        toast.error('Failed to delete enrollment');
-      }
+      if (!res.ok) throw new Error('Failed');
+      setEnrollments((prev) => prev.filter((e) => e.id !== id));
+      toast.success('Enrollment removed');
     } catch {
-      toast.error('Connection error');
+      toast.error('Could not remove enrollment');
     }
   };
 
-  // Filtered Programs for Catalogue
-  const filteredPrograms = programs.filter(p => {
-    const matchesSearch = !catalogueSearch || 
-      p.title.toLowerCase().includes(catalogueSearch.toLowerCase()) ||
-      (p.description && p.description.toLowerCase().includes(catalogueSearch.toLowerCase())) ||
-      (p.code && p.code.toLowerCase().includes(catalogueSearch.toLowerCase()));
-    const matchesCategory = catalogueCategoryFilter === 'All' || p.category === catalogueCategoryFilter;
-    return matchesSearch && matchesCategory;
-  });
+  // --- Employee: Study & Take Assessment ---
+  const openStudyModal = (enrollment: any) => {
+    setLearningEnrollment(enrollment);
+    setLearningStep('study');
+    setQuizAnswers({});
+    setAssessmentResult(null);
+  };
 
-  // Calculate my learning metrics
-  const myEnrollments = enrollments.filter(e => {
-    if (!isAdmin) return true;
-    return selectedEmpId ? e.employee_id === selectedEmpId : true;
-  });
-  const myCompletedCount = myEnrollments.filter(e => e.status === 'completed').length;
-  const myInProgressCount = myEnrollments.filter(e => e.status !== 'completed').length;
-  const myCeCreditsEarned = myEnrollments
-    .filter(e => e.status === 'completed')
-    .reduce((acc, e) => acc + (Number(e.training_programs?.ce_credits) || 0), 0);
+  const handleProceedToQuiz = async () => {
+    if (!learningEnrollment) return;
+    if ((learningEnrollment.progress_percentage ?? 0) < 50 && learningEnrollment.status !== 'completed') {
+      try {
+        const res = await fetch('/api/training/enrollments', {
+          method: 'PUT',
+          headers: authHeaders(),
+          credentials: 'include',
+          body: JSON.stringify({
+            id: learningEnrollment.id,
+            status: 'in_progress',
+            progressPercentage: 50,
+          }),
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          setEnrollments((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+          setLearningEnrollment(updated);
+        }
+      } catch {}
+    }
+    setLearningStep('quiz');
+  };
 
-  // Target Designation Competency matching
-  const currentEmpRecord = employees.find(e => e.id === (isAdmin ? selectedEmpId : currentEmployeeId));
-  const empDesignation = currentEmpRecord?.designation || 'Software Engineer';
-  const designationCompetencies = competencies.filter(c => 
-    c.designation.toLowerCase().trim() === empDesignation.toLowerCase().trim()
-  );
+  const handleSubmitAssessment = async () => {
+    if (!learningEnrollment) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/training/complete-assessment', {
+        method: 'POST',
+        headers: authHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({
+          enrollmentId: learningEnrollment.id,
+          programId: learningEnrollment.program_id,
+          answers: quizAnswers,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || data?.error || 'Could not grade assessment');
+      }
+
+      if (data.enrollment) {
+        setEnrollments((prev) => prev.map((e) => (e.id === data.enrollment.id ? data.enrollment : e)));
+        setLearningEnrollment(data.enrollment);
+      }
+      if (data.certificate) {
+        setCertifications((prev) => {
+          const exists = prev.some((c) => c.credential_id === data.certificate.credential_id);
+          return exists ? prev : [data.certificate, ...prev];
+        });
+      }
+      setAssessmentResult(data);
+      setLearningStep('result');
+      if (data.passed) {
+        toast.success(`Passed (${data.score}%)! Certificate ${data.credentialId} generated.`);
+      } else {
+        toast.error(`Scored ${data.score}% — ${data.passPercentage}% required to pass.`);
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Assessment submission failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openCertificatePreview = (certInfo: {
+    credentialId: string;
+    courseName: string;
+    recipientName: string;
+    issueDate: string;
+    score?: number | null;
+  }) => {
+    setActiveCertificate({
+      ...certInfo,
+      branding: companyBranding,
+    });
+  };
+
+  // --- Certificate Verification ---
+  const handleVerifyCertificate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyCode.trim()) return toast.error('Enter a Certificate ID (e.g. CERT-2026-...)');
+    setVerifying(true);
+    setVerifyResult(null);
+    try {
+      const res = await fetch(`/api/training/certificates/verify?code=${encodeURIComponent(verifyCode.trim())}`, {
+        headers: authHeaders(),
+        credentials: 'include',
+      });
+      const data = await res.json();
+      setVerifyResult(data);
+    } catch {
+      toast.error('Verification request failed');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  // --- Skills ---
+  const handleAddSkill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmpId = isAdmin ? selectedEmpId : currentEmployeeId;
+    if (!targetEmpId) return toast.error('Employee profile not resolved');
+    if (!skillName.trim()) return toast.error('Skill name is required');
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/skills/matrix', {
+        method: 'POST',
+        headers: authHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({
+          employeeId: targetEmpId,
+          skillName: skillName.trim(),
+          proficiencyLevel: skillLevel,
+          yearsOfExperience: Number(skillExp) || 0,
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to save skill');
+      const saved = await res.json();
+      setSkills((prev) => [saved, ...prev.filter((s) => s.id !== saved.id)]);
+      setSkillName('');
+      setSkillExp('1');
+      toast.success('Skill saved');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not add skill');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteSkill = async (id: number) => {
+    try {
+      const res = await fetch(`/api/skills/matrix?id=${id}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+        credentials: 'include',
+      });
+      if (!res.ok) throw new Error('Failed');
+      setSkills((prev) => prev.filter((s) => s.id !== id));
+      toast.success('Skill removed');
+    } catch {
+      toast.error('Could not remove skill');
+    }
+  };
+
+  // --- Certifications ---
+  const handleAddCert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmpId = isAdmin ? selectedEmpId : currentEmployeeId;
+    if (!targetEmpId) return toast.error('Employee profile not resolved');
+    if (!certName.trim() || !certOrg.trim()) {
+      return toast.error('Certificate name and issuing organization are required');
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/certifications', {
+        method: 'POST',
+        headers: authHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({
+          employeeId: targetEmpId,
+          name: certName.trim(),
+          issuingOrganization: certOrg.trim(),
+          credentialId: certCredId.trim() || null,
+          issueDate: certIssue || null,
+          expiryDate: certExpiry || null,
+          verificationStatus: isAdmin ? 'verified' : 'pending',
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to add certification');
+      const created = await res.json();
+      setCertifications((prev) => [created, ...prev]);
+      setCertName('');
+      setCertOrg('');
+      setCertCredId('');
+      setCertIssue('');
+      setCertExpiry('');
+      toast.success('Certification saved');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not add certification');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteCert = async (id: number) => {
+    try {
+      const res = await fetch(`/api/certifications?id=${id}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+        credentials: 'include',
+      });
+      if (!res.ok) throw new Error('Failed');
+      setCertifications((prev) => prev.filter((c) => c.id !== id));
+      toast.success('Certification removed');
+    } catch {
+      toast.error('Could not remove certification');
+    }
+  };
+
+  // Derived data
+  const empNameMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const e of employees) {
+      const name = `${e.firstName || ''} ${e.lastName || ''}`.trim() || e.email || `Employee #${e.id}`;
+      map.set(Number(e.id), name);
+    }
+    return map;
+  }, [employees]);
+
+  const currentUserFullName = useMemo(() => {
+    const authName = `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim();
+    if (authName) return authName;
+    if (currentEmployeeId && empNameMap.has(currentEmployeeId)) {
+      return empNameMap.get(currentEmployeeId)!;
+    }
+    return currentUser?.email || 'Employee';
+  }, [currentEmployeeId, empNameMap, currentUser]);
+
+  const filteredPrograms = useMemo(() => {
+    return programs.filter((p) => {
+      if (p.category === 'Live Session') return false;
+      const matchesCat = categoryFilter === 'All' || p.category === categoryFilter;
+      const q = courseSearch.toLowerCase();
+      const matchesSearch =
+        !q ||
+        String(p.title || '').toLowerCase().includes(q) ||
+        String(p.instructor || '').toLowerCase().includes(q) ||
+        String(p.description || '').toLowerCase().includes(q);
+      return matchesCat && matchesSearch;
+    });
+  }, [programs, categoryFilter, courseSearch]);
+
+  const visibleEnrollments = useMemo(() => {
+    if (enrollFilter === 'all') return enrollments;
+    return enrollments.filter((e) => e.status === enrollFilter);
+  }, [enrollments, enrollFilter]);
+
+  const completedCount = enrollments.filter((e) => e.status === 'completed').length;
+  const inProgressCount = enrollments.filter((e) => e.status === 'in_progress').length;
+
+  const activeAssessment = useMemo(() => {
+    if (!learningEnrollment) return null;
+    return assessments.find((a) => Number(a.program_id) === Number(learningEnrollment.program_id)) || null;
+  }, [learningEnrollment, assessments]);
+
+  const statusBadge = (status: string) => {
+    if (status === 'completed') return 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20';
+    if (status === 'in_progress') return 'bg-amber-500/10 text-amber-600 border-amber-500/20';
+    return 'bg-blue-500/10 text-blue-600 border-blue-500/20';
+  };
 
   if (loading) {
     return (
-      <div className="p-6 space-y-6 max-w-[1600px] mx-auto animate-pulse">
-        <div className="h-28 bg-slate-100 dark:bg-zinc-800/50 rounded-2xl w-full"></div>
-        <div className="h-14 bg-slate-100 dark:bg-zinc-800/50 rounded-xl w-full"></div>
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="h-64 bg-slate-100 dark:bg-zinc-800/50 rounded-2xl"></div>
-          <div className="lg:col-span-2 h-96 bg-slate-100 dark:bg-zinc-800/50 rounded-2xl"></div>
-        </div>
+      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
+        <Loader2 className="h-8 w-8 animate-spin text-[#f87941]" />
+        <p className="text-xs font-medium text-muted-foreground">Loading Training & Skills...</p>
       </div>
     );
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-[1600px] mx-auto animate-fadeIn">
-      {/* Header Banner */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gradient-to-br from-slate-900 via-slate-800 to-zinc-950 p-6 rounded-2xl border border-slate-800 shadow-xl">
+    <div className="p-6 space-y-6 max-w-[1400px] mx-auto animate-fadeIn">
+      {/* Print CSS for Official Certificate */}
+      <style jsx global>{`
+        @page {
+          size: A4 landscape;
+          margin: 10mm;
+        }
+        @media print {
+          body * {
+            visibility: hidden !important;
+          }
+          #certificatePrintArea,
+          #certificatePrintArea * {
+            visibility: visible !important;
+          }
+          #certificatePrintArea {
+            position: fixed !important;
+            left: 0 !important;
+            top: 0 !important;
+            width: 100% !important;
+            margin: 0 !important;
+            box-shadow: none !important;
+          }
+          .no-print {
+            display: none !important;
+          }
+        }
+      `}</style>
+
+      {/* Header */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gradient-to-br from-slate-900 via-slate-800 to-zinc-950 p-6 rounded-2xl border border-slate-800 shadow-lg">
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight bg-gradient-to-r from-[#f87941] via-orange-400 to-amber-500 bg-clip-text text-transparent flex items-center gap-2">
-            <GraduationCap className="h-8 w-8 text-[#f87941]" />
-            {isAdmin ? 'L&D & Training Administration Console' : 'My Learning & Upskilling Portal'}
+          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight bg-gradient-to-r from-[#f87941] via-orange-400 to-amber-500 bg-clip-text text-transparent flex items-center gap-2.5">
+            <GraduationCap className="h-7 w-7 text-[#f87941]" />
+            {isAdmin ? 'Training & Skills Administration' : 'My Learning & Skills'}
           </h1>
-          <p className="text-slate-400 text-sm mt-1">
+          <p className="text-slate-400 text-xs md:text-sm mt-1">
             {isAdmin
-              ? 'Configure company learning catalogue, schedule trainer sessions, nominate staff, and audit compliance metrics.'
-              : `Welcome back, ${currentEmpRecord?.firstName || currentUser?.firstName || 'Learner'}! Track your courses, self-enroll in learning tracks, record skills, and earn certifications.`}
+              ? 'Create courses with study material & tests, assign trainings, and issue verifiable company certificates.'
+              : 'Study assigned courses, pass assessments to earn company certificates, and track your skills.'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge className="bg-[#f87941]/10 text-[#f87941] border border-[#f87941]/30 px-3 py-1 text-xs font-semibold">
-            <ShieldCheck className="h-3.5 w-3.5 mr-1.5" />
-            {isAdmin ? 'Admin Governance Mode' : 'Self-Paced Learning Active'}
-          </Badge>
-        </div>
+        <Badge className="bg-[#f87941]/10 text-[#f87941] border border-[#f87941]/30 px-3 py-1 text-xs font-semibold">
+          <ShieldCheck className="h-3.5 w-3.5 mr-1.5" />
+          {isAdmin ? 'HR / Manager Access' : 'Employee Portal'}
+        </Badge>
       </div>
 
-      {/* Admin Employee Focus Switcher */}
-      {isAdmin ? (
-        <div className="flex flex-col md:flex-row gap-4 items-center justify-between p-4 bg-slate-50 dark:bg-zinc-900/40 rounded-xl border">
-          <div className="flex items-center gap-2">
-            <Users className="h-5 w-5 text-[#f87941]" />
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Focused Employee Profile View:</span>
-          </div>
-          <select 
-            className="w-80 border rounded-lg p-2 bg-transparent text-xs border-input h-9 outline-none font-semibold text-slate-800 dark:text-slate-200" 
-            value={selectedEmpId || ''} 
-            onChange={e => {
-              const empId = Number(e.target.value);
-              handleEmployeeFocusChange(empId);
-            }}
+      {/* Navigation Tabs */}
+      <div className="flex gap-2 overflow-x-auto pb-2 border-b border-slate-200 dark:border-zinc-800">
+        {(isAdmin
+          ? [
+              { id: 'overview', label: 'Overview & Assignments', icon: BarChart4 },
+              { id: 'courses', label: 'Courses, Content & Tests', icon: BookOpen },
+              { id: 'skills', label: 'Team Skills & Certs', icon: Award },
+              { id: 'verify', label: 'Verify Certificate', icon: FileCheck2 },
+            ]
+          : [
+              { id: 'my_learning', label: 'My Learning', icon: GraduationCap },
+              { id: 'catalog', label: 'Course Catalog', icon: BookOpen },
+              { id: 'my_skills', label: 'My Skills & Certifications', icon: Award },
+              { id: 'verify', label: 'Verify Certificate', icon: FileCheck2 },
+            ]
+        ).map((tab) => (
+          <Button
+            key={tab.id}
+            variant={activeTab === tab.id ? 'default' : 'ghost'}
+            size="sm"
+            onClick={() => setActiveTab(tab.id)}
+            className={
+              activeTab === tab.id
+                ? 'bg-[#f87941] hover:bg-[#e06634] text-white font-semibold'
+                : 'text-slate-600 dark:text-slate-400'
+            }
           >
-            {employees.map(emp => (
-              <option key={emp.id} value={emp.id}>
-                {emp.firstName} {emp.lastName} ({emp.designation || 'Staff'})
-              </option>
-            ))}
-          </select>
-        </div>
-      ) : (
-        <div className="flex items-center justify-between p-3.5 bg-gradient-to-r from-orange-500/10 via-amber-500/5 to-transparent rounded-xl border border-[#f87941]/20">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-[#f87941] text-white flex items-center justify-center font-bold text-sm shadow">
-              {(currentEmpRecord?.firstName?.[0] || currentUser?.firstName?.[0] || 'U').toUpperCase()}
-            </div>
-            <div>
-              <p className="text-xs font-bold text-slate-900 dark:text-white">
-                {currentEmpRecord?.firstName || currentUser?.firstName} {currentEmpRecord?.lastName || currentUser?.lastName}
-              </p>
-              <p className="text-[11px] text-muted-foreground font-medium">
-                Designation: <span className="text-[#f87941] font-semibold">{empDesignation}</span> • Department: <span className="font-semibold">{currentEmpRecord?.department || 'General'}</span>
-              </p>
-            </div>
+            <tab.icon className="h-4 w-4 mr-1.5" />
+            {tab.label}
+          </Button>
+        ))}
+      </div>
+
+      {/* ===================================================================
+          ADMIN TAB 1: OVERVIEW & ASSIGNMENTS
+      ==================================================================== */}
+      {isAdmin && activeTab === 'overview' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card>
+              <CardContent className="pt-5 flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-[#f87941]/10 text-[#f87941]"><BookOpen className="h-5 w-5" /></div>
+                <div>
+                  <p className="text-xs text-muted-foreground font-medium">Total Courses</p>
+                  <h3 className="text-2xl font-bold">{programs.length}</h3>
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-5 flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-blue-500/10 text-blue-600"><Users className="h-5 w-5" /></div>
+                <div>
+                  <p className="text-xs text-muted-foreground font-medium">Total Enrollments</p>
+                  <h3 className="text-2xl font-bold">{enrollments.length}</h3>
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-5 flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600"><Clock className="h-5 w-5" /></div>
+                <div>
+                  <p className="text-xs text-muted-foreground font-medium">In Progress</p>
+                  <h3 className="text-2xl font-bold">{inProgressCount}</h3>
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-5 flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600"><CheckCircle2 className="h-5 w-5" /></div>
+                <div>
+                  <p className="text-xs text-muted-foreground font-medium">Completed</p>
+                  <h3 className="text-2xl font-bold">{completedCount}</h3>
+                </div>
+              </CardContent>
+            </Card>
           </div>
-          <Badge variant="outline" className="text-xs font-semibold text-[#f87941] border-[#f87941]/30">
-            Personal Profile
-          </Badge>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <UserCheck className="h-4 w-4 text-[#f87941]" />
+                Assign Training to Employee
+              </CardTitle>
+              <CardDescription>Employees will study the material and pass the course test to earn their certificate.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Employee</Label>
+                  <select
+                    className="w-full h-10 rounded-lg border border-input bg-background px-3 text-xs font-medium"
+                    value={assignEmpId || ''}
+                    onChange={(e) => setAssignEmpId(Number(e.target.value))}
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName} ({emp.designation || 'Staff'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Course</Label>
+                  <select
+                    className="w-full h-10 rounded-lg border border-input bg-background px-3 text-xs font-medium"
+                    value={assignProgId || ''}
+                    onChange={(e) => setAssignProgId(Number(e.target.value))}
+                  >
+                    {programs.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} ({p.category || 'General'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <Button
+                  disabled={submitting || !assignEmpId || !assignProgId}
+                  onClick={() => assignProgId && handleEnrollOrAssign(assignProgId, assignEmpId, 'assigned')}
+                  className="bg-[#f87941] hover:bg-[#e06634] text-white h-10"
+                >
+                  <Plus className="h-4 w-4 mr-1.5" /> Assign Course
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="text-base font-bold">Employee Training Tracker</CardTitle>
+                <CardDescription>Track test scores, completion status, and issued certificates.</CardDescription>
+              </div>
+              <div className="flex gap-1.5">
+                {['all', 'enrolled', 'in_progress', 'completed'].map((st) => (
+                  <Button
+                    key={st}
+                    size="sm"
+                    variant={enrollFilter === st ? 'default' : 'outline'}
+                    onClick={() => setEnrollFilter(st)}
+                    className={enrollFilter === st ? 'bg-[#f87941] text-white' : ''}
+                  >
+                    {st === 'all' ? 'All' : st.replace('_', ' ')}
+                  </Button>
+                ))}
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {visibleEnrollments.length === 0 ? (
+                <p className="text-sm text-muted-foreground text-center py-8">No enrollments found.</p>
+              ) : (
+                visibleEnrollments.map((en) => (
+                  <div key={en.id} className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-4 rounded-xl border bg-card">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-sm">{en.training_programs?.title || `Course #${en.program_id}`}</span>
+                        <Badge variant="outline" className={statusBadge(en.status)}>
+                          {String(en.status || 'enrolled').replace('_', ' ')}
+                        </Badge>
+                        <Badge variant="secondary" className="text-[10px]">
+                          {en.enrolment_type === 'assigned' ? 'Assigned' : 'Self-Enrolled'}
+                        </Badge>
+                        {en.assessment_score !== null && en.assessment_score !== undefined && (
+                          <Badge variant="outline" className="text-[10px]">Score: {en.assessment_score}%</Badge>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Employee: <span className="font-semibold text-foreground">{empNameMap.get(Number(en.employee_id)) || `#${en.employee_id}`}</span>
+                        {' • '}Progress: <span className="font-semibold">{en.progress_percentage ?? 0}%</span>
+                        {en.certificate_url && ` • Cert ID: ${en.certificate_url}`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {en.status === 'completed' && en.certificate_url && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            openCertificatePreview({
+                              credentialId: en.certificate_url,
+                              courseName: en.training_programs?.title || `Course #${en.program_id}`,
+                              recipientName: empNameMap.get(Number(en.employee_id)) || `Employee #${en.employee_id}`,
+                              issueDate: (en.completed_at || new Date().toISOString()).slice(0, 10),
+                              score: en.assessment_score,
+                            })
+                          }
+                        >
+                          <Award className="h-3.5 w-3.5 mr-1 text-[#f87941]" /> Certificate
+                        </Button>
+                      )}
+                      <Button size="sm" variant="ghost" onClick={() => handleDeleteEnrollment(en.id)} className="text-rose-500 hover:bg-rose-500/10">
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
         </div>
       )}
 
-      {/* Tabs Navigation */}
-      <div className="flex gap-1.5 overflow-x-auto pb-2 scrollbar-thin border-b border-slate-200 dark:border-zinc-800">
-        {isAdmin ? (
-          [
-            { id: 'dashboard', label: 'Executive Dashboard', icon: BarChart4 },
-            { id: 'catalogue', label: 'Learning Catalogue', icon: BookOpen },
-            { id: 'schedules', label: 'Class Schedules', icon: Calendar },
-            { id: 'enrolments', label: 'Nominations & Enrolments', icon: UserCheck },
-            { id: 'competency', label: 'Competency Framework', icon: Table },
-            { id: 'certifications', label: 'Accreditation Exam Centre', icon: Award },
-            { id: 'instructors', label: 'Trainer Registry', icon: Users },
-            { id: 'audits', label: 'Forensic Audit Logs', icon: ShieldAlert }
-          ].map(t => (
-            <Button
-              key={t.id}
-              variant={activeTab === t.id ? 'default' : 'ghost'}
-              size="sm"
-              onClick={() => setActiveTab(t.id)}
-              className={activeTab === t.id ? 'bg-[#f87941] hover:bg-[#e06634] text-white font-semibold' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'}
-            >
-              <t.icon className="h-3.5 w-3.5 mr-1.5" /> {t.label}
-            </Button>
-          ))
-        ) : (
-          [
-            { id: 'my_learning', label: 'My Courses & Progress', icon: GraduationCap },
-            { id: 'catalogue', label: 'Course Catalogue', icon: BookOpen },
-            { id: 'schedules', label: 'Class Calendar', icon: Calendar },
-            { id: 'skills', label: 'My Skills Matrix', icon: Table },
-            { id: 'certifications', label: 'Certifications & Exam Centre', icon: Award }
-          ].map(t => (
-            <Button
-              key={t.id}
-              variant={activeTab === t.id ? 'default' : 'ghost'}
-              size="sm"
-              onClick={() => setActiveTab(t.id)}
-              className={activeTab === t.id ? 'bg-[#f87941] hover:bg-[#e06634] text-white font-semibold' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'}
-            >
-              <t.icon className="h-3.5 w-3.5 mr-1.5" /> {t.label}
-            </Button>
-          ))
-        )}
-      </div>
+      {/* ===================================================================
+          ADMIN TAB 2: COURSES, STUDY MATERIAL & TEST BUILDER
+      ==================================================================== */}
+      {isAdmin && activeTab === 'courses' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base font-bold">Create Training Course & Assessment</CardTitle>
+                <CardDescription>Add study material and quiz questions so employees learn seriously.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleCreateCourse} className="space-y-3.5">
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Course Title *</Label>
+                    <Input value={progTitle} onChange={(e) => setProgTitle(e.target.value)} placeholder="e.g. Information Security & Data Privacy" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold">Category</Label>
+                      <select className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs" value={progCategory} onChange={(e) => setProgCategory(e.target.value)}>
+                        {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold">Mode</Label>
+                      <select className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs" value={progMethod} onChange={(e) => setProgMethod(e.target.value)}>
+                        {DELIVERY_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold">Instructor</Label>
+                      <Input value={progInstructor} onChange={(e) => setProgInstructor(e.target.value)} placeholder="HR / Lead" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold">Hours</Label>
+                      <Input type="number" min="1" value={progHours} onChange={(e) => setProgHours(e.target.value)} />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold">Pass %</Label>
+                      <Input type="number" min="10" max="100" value={passPercentage} onChange={(e) => setPassPercentage(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Study Material / Lesson Content *</Label>
+                    <Textarea
+                      rows={4}
+                      value={progDesc}
+                      onChange={(e) => setProgDesc(e.target.value)}
+                      placeholder="Write key concepts, guidelines, or paste learning links that the employee must study before taking the test..."
+                    />
+                  </div>
 
-      {/* =========================================================================
-          EMPLOYEE TAB 1: MY COURSES & PROGRESS
-      ========================================================================== */}
+                  {/* Quiz Questions Builder */}
+                  <div className="space-y-3 pt-2 border-t">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-bold flex items-center gap-1.5">
+                        <ClipboardCheck className="h-3.5 w-3.5 text-[#f87941]" />
+                        Assessment Questions ({quizDrafts.length})
+                      </Label>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setQuizDrafts((prev) => [...prev, emptyQuestion(prev.length + 1)])}
+                      >
+                        <Plus className="h-3.5 w-3.5 mr-1" /> Add Question
+                      </Button>
+                    </div>
+
+                    {quizDrafts.map((qItem, qIdx) => (
+                      <div key={qIdx} className="p-3 rounded-lg border bg-slate-50/50 dark:bg-zinc-900/40 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-muted-foreground">Q{qIdx + 1}</span>
+                          {quizDrafts.length > 1 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-rose-500"
+                              onClick={() => setQuizDrafts((prev) => prev.filter((_, i) => i !== qIdx))}
+                            >
+                              Remove
+                            </Button>
+                          )}
+                        </div>
+                        <Input
+                          placeholder="Enter question..."
+                          value={qItem.q}
+                          onChange={(e) =>
+                            setQuizDrafts((prev) => prev.map((it, i) => (i === qIdx ? { ...it, q: e.target.value } : it)))
+                          }
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          {qItem.options.map((opt, oIdx) => (
+                            <Input
+                              key={oIdx}
+                              placeholder={`Option ${oIdx + 1}`}
+                              value={opt}
+                              onChange={(e) =>
+                                setQuizDrafts((prev) =>
+                                  prev.map((it, i) => {
+                                    if (i !== qIdx) return it;
+                                    const nextOpts = [...it.options] as [string, string, string, string];
+                                    nextOpts[oIdx] = e.target.value;
+                                    return { ...it, options: nextOpts };
+                                  })
+                                )
+                              }
+                            />
+                          ))}
+                        </div>
+                        <select
+                          className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+                          value={qItem.correct}
+                          onChange={(e) =>
+                            setQuizDrafts((prev) => prev.map((it, i) => (i === qIdx ? { ...it, correct: e.target.value } : it)))
+                          }
+                        >
+                          <option value="">-- Select Correct Answer --</option>
+                          {qItem.options.filter((o) => o.trim()).map((opt, oIdx) => (
+                            <option key={oIdx} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+
+                  <Button type="submit" disabled={submitting} className="w-full bg-[#f87941] hover:bg-[#e06634] text-white">
+                    <Plus className="h-4 w-4 mr-1.5" /> Create Course & Test
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base font-bold">Schedule Live Session</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleScheduleSession} className="space-y-3">
+                  <select
+                    className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+                    value={sessProgId === 'custom' ? 'custom' : (sessProgId || '')}
+                    onChange={(e) => setSessProgId(e.target.value === 'custom' ? 'custom' : Number(e.target.value))}
+                  >
+                    {programs.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+                    <option value="custom">+ Write Custom Topic...</option>
+                  </select>
+                  {(sessProgId === 'custom' || programs.length === 0) && (
+                    <Input
+                      value={sessCustomTopic}
+                      onChange={(e) => setSessCustomTopic(e.target.value)}
+                      placeholder="Enter custom session topic (e.g. Q4 Security Briefing)"
+                    />
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input type="datetime-local" value={sessStart} onChange={(e) => setSessStart(e.target.value)} />
+                    <Input type="datetime-local" value={sessEnd} onChange={(e) => setSessEnd(e.target.value)} />
+                  </div>
+                  <Input value={sessVenue} onChange={(e) => setSessVenue(e.target.value)} placeholder="Venue / Room (Optional)" />
+                  <Input value={sessLink} onChange={(e) => setSessLink(e.target.value)} placeholder="Meeting Link (Optional)" />
+                  <Button type="submit" variant="outline" disabled={submitting} className="w-full">
+                    <Calendar className="h-4 w-4 mr-1.5" /> Schedule Session
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="lg:col-span-7 space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base font-bold">Company Courses ({programs.length})</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {programs.length === 0 ? (
+                  <p className="text-sm text-muted-foreground py-6 text-center">No courses added yet.</p>
+                ) : (
+                  programs.map((p) => {
+                    const assess = assessments.find((a) => Number(a.program_id) === Number(p.id));
+                    const qCount = Array.isArray(assess?.questions) ? assess.questions.length : 0;
+                    return (
+                      <div key={p.id} className="p-4 rounded-xl border flex justify-between items-start gap-3">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="font-bold text-sm">{p.title}</h4>
+                            <Badge variant="secondary" className="text-[10px]">{p.category || 'Technical'}</Badge>
+                            <Badge variant="outline" className="text-[10px]">{qCount} Test Qs</Badge>
+                          </div>
+                          {p.description && <p className="text-xs text-muted-foreground whitespace-pre-line line-clamp-3">{p.description}</p>}
+                          <p className="text-[11px] text-muted-foreground">
+                            Instructor: <span className="font-medium text-foreground">{p.instructor || 'Internal'}</span> • {p.duration_hours || 1} hrs • Pass: {assess?.pass_percentage || p.passing_criteria || 70}%
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button size="sm" variant="outline" onClick={() => openEditQuizModal(p)}>
+                            Edit Test
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => handleDeleteCourse(p.id)} className="text-rose-500">
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base font-bold">Scheduled Sessions ({sessions.length})</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {sessions.length === 0 ? (
+                  <p className="text-sm text-muted-foreground py-4 text-center">No upcoming sessions scheduled.</p>
+                ) : (
+                  sessions.map((s) => (
+                    <div key={s.id} className="p-3.5 rounded-xl border flex justify-between items-center gap-3">
+                      <div className="space-y-1">
+                        <p className="font-bold text-sm">{s.training_programs?.title || `Course #${s.program_id}`}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {new Date(s.start_date).toLocaleString()} — {new Date(s.end_date).toLocaleTimeString()}
+                        </p>
+                        <div className="flex gap-3 text-[11px] text-muted-foreground">
+                          {s.venue && <span className="flex items-center gap-1"><MapPin className="h-3 w-3" /> {s.venue}</span>}
+                          {s.meeting_link && (
+                            <a href={s.meeting_link} target="_blank" rel="noreferrer" className="text-[#f87941] flex items-center gap-1 hover:underline">
+                              <ExternalLink className="h-3 w-3" /> Join Link
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button size="sm" variant="outline" onClick={() => openEditSessionModal(s)}>
+                          Edit
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => handleDeleteSession(s.id)} className="text-rose-500">
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================
+          ADMIN TAB 3: TEAM SKILLS & CERTIFICATIONS
+      ==================================================================== */}
+      {isAdmin && activeTab === 'skills' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border bg-slate-50/70 dark:bg-zinc-900/40">
+            <div className="flex items-center gap-2">
+              <Users className="h-4 w-4 text-[#f87941]" />
+              <span className="text-xs font-bold">Select Employee:</span>
+            </div>
+            <select
+              className="w-full sm:w-80 h-9 rounded-lg border border-input bg-background px-3 text-xs font-semibold"
+              value={selectedEmpId || ''}
+              onChange={(e) => handleEmployeeFocusChange(Number(e.target.value))}
+            >
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.firstName} {emp.lastName} ({emp.designation || 'Staff'})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base font-bold">Employee Skills ({skills.length})</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <form onSubmit={handleAddSkill} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <Input placeholder="Skill (e.g. TypeScript)" value={skillName} onChange={(e) => setSkillName(e.target.value)} />
+                  <select className="h-9 rounded-md border border-input bg-background px-2 text-xs capitalize" value={skillLevel} onChange={(e) => setSkillLevel(e.target.value)}>
+                    {SKILL_LEVELS.map((lvl) => <option key={lvl} value={lvl}>{lvl}</option>)}
+                  </select>
+                  <div className="flex gap-2">
+                    <Input type="number" min="0" placeholder="Yrs" value={skillExp} onChange={(e) => setSkillExp(e.target.value)} className="w-20" />
+                    <Button type="submit" disabled={submitting} className="bg-[#f87941] hover:bg-[#e06634] text-white flex-1">Add</Button>
+                  </div>
+                </form>
+                <div className="space-y-2">
+                  {skills.length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-4 text-center">No skills recorded yet.</p>
+                  ) : (
+                    skills.map((sk) => (
+                      <div key={sk.id} className="flex items-center justify-between p-3 rounded-lg border">
+                        <div>
+                          <p className="text-sm font-bold">{sk.skill_name}</p>
+                          <p className="text-xs text-muted-foreground capitalize">{sk.proficiency_level} • {sk.years_of_experience || 0} yrs exp</p>
+                        </div>
+                        <Button size="sm" variant="ghost" onClick={() => handleDeleteSkill(sk.id)} className="text-rose-500">
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base font-bold">Certifications ({certifications.length})</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <form onSubmit={handleAddCert} className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input placeholder="Certificate Name *" value={certName} onChange={(e) => setCertName(e.target.value)} />
+                    <Input placeholder="Issuing Org *" value={certOrg} onChange={(e) => setCertOrg(e.target.value)} />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Input placeholder="Credential ID" value={certCredId} onChange={(e) => setCertCredId(e.target.value)} />
+                    <Input type="date" value={certIssue} onChange={(e) => setCertIssue(e.target.value)} />
+                    <Input type="date" value={certExpiry} onChange={(e) => setCertExpiry(e.target.value)} />
+                  </div>
+                  <Button type="submit" disabled={submitting} variant="outline" className="w-full">
+                    <Plus className="h-4 w-4 mr-1.5" /> Add Certification
+                  </Button>
+                </form>
+                <div className="space-y-2">
+                  {certifications.length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-4 text-center">No certifications recorded.</p>
+                  ) : (
+                    certifications.map((c) => (
+                      <div key={c.id} className="flex items-center justify-between p-3 rounded-lg border">
+                        <div>
+                          <p className="text-sm font-bold">{c.name}</p>
+                          <p className="text-xs text-muted-foreground">{c.issuing_organization} {c.credential_id ? `• ID: ${c.credential_id}` : ''}</p>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {c.credential_id?.startsWith('CERT-') && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                openCertificatePreview({
+                                  credentialId: c.credential_id,
+                                  courseName: c.name,
+                                  recipientName: empNameMap.get(Number(c.employee_id)) || `Employee #${c.employee_id}`,
+                                  issueDate: c.issue_date || new Date().toISOString().slice(0, 10),
+                                })
+                              }
+                            >
+                              View
+                            </Button>
+                          )}
+                          <Button size="sm" variant="ghost" onClick={() => handleDeleteCert(c.id)} className="text-rose-500">
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================
+          EMPLOYEE TAB 1: MY LEARNING (STUDY + PASS TEST -> CERTIFICATE)
+      ==================================================================== */}
       {!isAdmin && activeTab === 'my_learning' && (
-        <div className="space-y-6 animate-fadeIn">
-          {/* Personal KPI Cards */}
+        <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-md">
-              <CardContent className="pt-4 flex items-center gap-3">
-                <div className="p-3 bg-[#f87941]/10 rounded-xl"><GraduationCap className="h-5 w-5 text-[#f87941]" /></div>
+            <Card>
+              <CardContent className="pt-5 flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-[#f87941]/10 text-[#f87941]"><GraduationCap className="h-5 w-5" /></div>
                 <div>
-                  <p className="text-xs text-muted-foreground font-semibold">Enrolled Courses</p>
-                  <h3 className="text-2xl font-bold">{myEnrollments.length} Courses</h3>
+                  <p className="text-xs text-muted-foreground font-medium">My Courses</p>
+                  <h3 className="text-2xl font-bold">{enrollments.length}</h3>
                 </div>
               </CardContent>
             </Card>
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-md">
-              <CardContent className="pt-4 flex items-center gap-3">
-                <div className="p-3 bg-amber-500/10 rounded-xl"><Clock className="h-5 w-5 text-amber-500" /></div>
+            <Card>
+              <CardContent className="pt-5 flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600"><Clock className="h-5 w-5" /></div>
                 <div>
-                  <p className="text-xs text-muted-foreground font-semibold">In Progress</p>
-                  <h3 className="text-2xl font-bold">{myInProgressCount} Tracks</h3>
+                  <p className="text-xs text-muted-foreground font-medium">In Progress</p>
+                  <h3 className="text-2xl font-bold">{inProgressCount}</h3>
                 </div>
               </CardContent>
             </Card>
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-md">
-              <CardContent className="pt-4 flex items-center gap-3">
-                <div className="p-3 bg-emerald-500/10 rounded-xl"><CheckCircle2 className="h-5 w-5 text-emerald-500" /></div>
+            <Card>
+              <CardContent className="pt-5 flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600"><CheckCircle2 className="h-5 w-5" /></div>
                 <div>
-                  <p className="text-xs text-muted-foreground font-semibold">Completed Tracks</p>
-                  <h3 className="text-2xl font-bold">{myCompletedCount} Done</h3>
+                  <p className="text-xs text-muted-foreground font-medium">Completed</p>
+                  <h3 className="text-2xl font-bold">{completedCount}</h3>
                 </div>
               </CardContent>
             </Card>
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-md">
-              <CardContent className="pt-4 flex items-center gap-3">
-                <div className="p-3 bg-indigo-500/10 rounded-xl"><Award className="h-5 w-5 text-indigo-500" /></div>
+            <Card>
+              <CardContent className="pt-5 flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-purple-500/10 text-purple-600"><Award className="h-5 w-5" /></div>
                 <div>
-                  <p className="text-xs text-muted-foreground font-semibold">CE Credits Earned</p>
-                  <h3 className="text-2xl font-bold">{myCeCreditsEarned} Credits</h3>
+                  <p className="text-xs text-muted-foreground font-medium">Skills & Certs</p>
+                  <h3 className="text-2xl font-bold">{skills.length + certifications.length}</h3>
                 </div>
               </CardContent>
             </Card>
           </div>
 
-          {/* Enrolled Tracks Grid */}
-          <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-            <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b flex flex-row items-center justify-between">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-md flex items-center gap-2">
-                  <BookOpen className="h-4.5 w-4.5 text-[#f87941]" />
-                  Active Learning Tracks & Course Progress
-                </CardTitle>
-                <CardDescription>Track completion status, update milestone progress, or review materials.</CardDescription>
+                <CardTitle className="text-base font-bold">Assigned & Enrolled Courses</CardTitle>
+                <CardDescription>Read the course material and pass the final test to complete and earn your certificate.</CardDescription>
               </div>
-              <Button size="sm" className="bg-[#f87941] hover:bg-[#e06634] text-white text-xs" onClick={() => setActiveTab('catalogue')}>
-                Browse Catalogue <ArrowRight className="h-3.5 w-3.5 ml-1" />
-              </Button>
+              <Button size="sm" variant="outline" onClick={() => setActiveTab('catalog')}>Browse Catalog</Button>
             </CardHeader>
-            <CardContent className="pt-4">
-              <div className="space-y-4">
-                {myEnrollments.map(e => (
-                  <div key={e.id} className="p-5 border rounded-2xl hover:border-[#f87941]/40 transition-all bg-card space-y-3">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                      <div>
+            <CardContent className="space-y-3">
+              {enrollments.length === 0 ? (
+                <div className="text-center py-8 space-y-2">
+                  <Sparkles className="h-8 w-8 text-[#f87941]/40 mx-auto" />
+                  <p className="text-sm text-muted-foreground">You have no courses assigned or enrolled yet.</p>
+                  <Button size="sm" onClick={() => setActiveTab('catalog')} className="bg-[#f87941] text-white">Explore Course Catalog</Button>
+                </div>
+              ) : (
+                enrollments.map((en) => {
+                  const pct = en.progress_percentage ?? 0;
+                  return (
+                    <div key={en.id} className="p-4 rounded-xl border space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="font-bold text-sm">{en.training_programs?.title || `Course #${en.program_id}`}</h4>
+                            <Badge variant="outline" className={statusBadge(en.status)}>
+                              {String(en.status || 'enrolled').replace('_', ' ')}
+                            </Badge>
+                            {en.enrolment_type === 'assigned' && (
+                              <Badge className="bg-[#f87941]/10 text-[#f87941] border border-[#f87941]/20 text-[10px]">
+                                Assigned by HR
+                              </Badge>
+                            )}
+                            {en.assessment_score !== null && en.assessment_score !== undefined && (
+                              <Badge variant="secondary" className="text-[10px]">Score: {en.assessment_score}%</Badge>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            {en.training_programs?.category || 'General'} • {en.training_programs?.duration_hours || 1} hrs •{' '}
+                            {en.training_programs?.delivery_method || 'Self-Paced'}
+                            {en.certificate_url && ` • Cert ID: ${en.certificate_url}`}
+                          </p>
+                        </div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-[10px] text-[#f87941] font-bold bg-[#f87941]/10 px-2 py-0.5 rounded">
-                            {e.training_programs?.code || 'COURSE'}
-                          </span>
-                          <h4 className="font-bold text-slate-900 dark:text-white text-base">
-                            {e.training_programs?.title || 'Training Program'}
-                          </h4>
+                          {en.status !== 'completed' ? (
+                            <Button
+                              size="sm"
+                              onClick={() => openStudyModal(en)}
+                              className="bg-[#f87941] hover:bg-[#e06634] text-white"
+                            >
+                              <PlayCircle className="h-4 w-4 mr-1.5" /> Study & Take Test
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                openCertificatePreview({
+                                  credentialId: en.certificate_url || `CERT-${en.id}`,
+                                  courseName: en.training_programs?.title || `Course #${en.program_id}`,
+                                  recipientName: currentUserFullName,
+                                  issueDate: (en.completed_at || new Date().toISOString()).slice(0, 10),
+                                  score: en.assessment_score,
+                                })
+                              }
+                            >
+                              <Award className="h-4 w-4 mr-1.5 text-[#f87941]" /> View Certificate
+                            </Button>
+                          )}
                         </div>
-                        <p className="text-xs text-muted-foreground mt-1">
-                          {e.training_programs?.description || 'No description provided.'}
-                        </p>
                       </div>
-                      <Badge className={`capitalize font-bold border-none px-3 py-1 ${
-                        e.status === 'completed' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-amber-500/10 text-amber-600'
-                      }`}>
-                        {e.status === 'completed' ? 'Completed' : 'In Progress'}
-                      </Badge>
-                    </div>
-
-                    {/* Progress Bar */}
-                    <div className="space-y-1 pt-1">
-                      <div className="flex justify-between text-xs font-semibold">
-                        <span className="text-muted-foreground">Course Completion Progress</span>
-                        <span className="text-[#f87941]">{e.progress_percentage || 0}%</span>
-                      </div>
-                      <div className="h-2 w-full bg-slate-100 dark:bg-zinc-800 rounded-full overflow-hidden">
-                        <div 
-                          className="h-full bg-gradient-to-r from-[#f87941] to-amber-500 rounded-full transition-all duration-500" 
-                          style={{ width: `${e.progress_percentage || 0}%` }}
-                        />
+                      <div className="w-full h-2 bg-slate-100 dark:bg-zinc-800 rounded-full overflow-hidden">
+                        <div className="h-full bg-[#f87941] transition-all duration-300" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
+                  );
+                })
+              )}
+            </CardContent>
+          </Card>
 
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-2 text-xs text-muted-foreground border-t">
-                      <div className="flex flex-wrap gap-4 text-[11px]">
-                        <span>Duration: <strong className="text-slate-800 dark:text-slate-200">{e.training_programs?.duration_hours || 0} Hours</strong></span>
-                        <span>Credits: <strong className="text-slate-800 dark:text-slate-200">{e.training_programs?.ce_credits || 0} CE Pts</strong></span>
-                        <span>Mode: <strong className="text-slate-800 dark:text-slate-200">{e.training_programs?.delivery_method || 'Self-Paced'}</strong></span>
-                      </div>
-
-                      {e.status !== 'completed' ? (
-                        <div className="flex gap-2 w-full sm:w-auto">
-                          <Button 
-                            size="sm" 
-                            variant="outline" 
-                            className="text-xs h-8 border-[#f87941]/30 text-[#f87941] hover:bg-[#f87941]/5 flex-1 sm:flex-none"
-                            onClick={() => updateEnrollmentProgress(e.id, e.progress_percentage, false)}
-                          >
-                            +25% Progress
-                          </Button>
-                          <Button 
-                            size="sm" 
-                            className="text-xs h-8 bg-emerald-600 hover:bg-emerald-700 text-white flex-1 sm:flex-none"
-                            onClick={() => updateEnrollmentProgress(e.id, e.progress_percentage, true)}
-                          >
-                            Mark Complete
-                          </Button>
-                        </div>
-                      ) : (
-                        <Badge className="bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 text-xs py-1">
-                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Track Fully Completed
-                        </Badge>
-                      )}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-[#f87941]" />
+                Upcoming Live Sessions ({sessions.length})
+              </CardTitle>
+              <CardDescription>Workshops, orientations, and live company training sessions.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2.5">
+              {sessions.length === 0 ? (
+                <p className="text-sm text-muted-foreground py-4 text-center">No upcoming live sessions scheduled yet.</p>
+              ) : (
+                sessions.map((s) => (
+                  <div key={s.id} className="p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-sm">{s.training_programs?.title || `Course #${s.program_id}`}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {new Date(s.start_date).toLocaleString()} {s.venue ? `• ${s.venue}` : ''}
+                      </p>
                     </div>
+                    {s.meeting_link && (
+                      <a href={s.meeting_link} target="_blank" rel="noreferrer" className="text-xs font-semibold text-[#f87941] flex items-center gap-1 hover:underline">
+                        <ExternalLink className="h-3.5 w-3.5" /> Join Session
+                      </a>
+                    )}
                   </div>
-                ))}
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
-                {myEnrollments.length === 0 && (
-                  <div className="text-center py-12 space-y-3">
-                    <BookOpen className="h-10 w-10 text-muted-foreground mx-auto stroke-1" />
-                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">You are not enrolled in any courses yet.</p>
-                    <p className="text-xs text-muted-foreground">Browse the company learning catalogue and self-enroll in technical, compliance, or leadership tracks.</p>
-                    <Button className="bg-[#f87941] hover:bg-[#e06634] text-white text-xs mt-2" onClick={() => setActiveTab('catalogue')}>
-                      Browse Course Catalogue
-                    </Button>
-                  </div>
+      {/* ===================================================================
+          EMPLOYEE TAB 2: COURSE CATALOG
+      ==================================================================== */}
+      {!isAdmin && activeTab === 'catalog' && (
+        <div className="space-y-5">
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="relative flex-1">
+              <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-3" />
+              <Input
+                placeholder="Search courses by title, topic, or instructor..."
+                value={courseSearch}
+                onChange={(e) => setCourseSearch(e.target.value)}
+                className="pl-9"
+              />
+            </div>
+            <select
+              className="h-10 rounded-md border border-input bg-background px-3 text-xs font-medium"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+            >
+              <option value="All">All Categories</option>
+              {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredPrograms.length === 0 ? (
+              <p className="col-span-full text-center text-sm text-muted-foreground py-10">No courses match your search.</p>
+            ) : (
+              filteredPrograms.map((p) => {
+                const isEnrolled = enrollments.some((e) => Number(e.program_id) === Number(p.id));
+                return (
+                  <Card key={p.id} className="flex flex-col justify-between">
+                    <CardHeader className="pb-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge variant="secondary" className="text-[10px]">{p.category || 'Technical'}</Badge>
+                        <span className="text-[11px] text-muted-foreground font-medium">{p.duration_hours || 1} hrs</span>
+                      </div>
+                      <CardTitle className="text-base font-bold mt-2">{p.title}</CardTitle>
+                      <CardDescription className="text-xs line-clamp-2">{p.description || 'Company training program'}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="pt-0 space-y-3">
+                      <p className="text-[11px] text-muted-foreground">
+                        Instructor: <span className="font-semibold text-foreground">{p.instructor || 'Internal'}</span> • {p.delivery_method || 'Self-Paced'}
+                      </p>
+                      <Button
+                        className="w-full bg-[#f87941] hover:bg-[#e06634] text-white"
+                        disabled={isEnrolled || submitting}
+                        onClick={() => handleEnrollOrAssign(p.id, currentEmployeeId, 'self')}
+                      >
+                        {isEnrolled ? 'Already Enrolled' : 'Enroll Now'}
+                      </Button>
+                    </CardContent>
+                  </Card>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================
+          EMPLOYEE TAB 3: MY SKILLS & CERTIFICATIONS
+      ==================================================================== */}
+      {!isAdmin && activeTab === 'my_skills' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base font-bold">My Skills ({skills.length})</CardTitle>
+              <CardDescription>Keep your skill profile up to date for project allocations.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form onSubmit={handleAddSkill} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <Input placeholder="Skill (e.g. React, SQL)" value={skillName} onChange={(e) => setSkillName(e.target.value)} />
+                <select className="h-9 rounded-md border border-input bg-background px-2 text-xs capitalize" value={skillLevel} onChange={(e) => setSkillLevel(e.target.value)}>
+                  {SKILL_LEVELS.map((lvl) => <option key={lvl} value={lvl}>{lvl}</option>)}
+                </select>
+                <div className="flex gap-2">
+                  <Input type="number" min="0" placeholder="Yrs" value={skillExp} onChange={(e) => setSkillExp(e.target.value)} className="w-20" />
+                  <Button type="submit" disabled={submitting} className="bg-[#f87941] hover:bg-[#e06634] text-white flex-1">Add</Button>
+                </div>
+              </form>
+              <div className="space-y-2">
+                {skills.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4 text-center">No skills added yet.</p>
+                ) : (
+                  skills.map((sk) => (
+                    <div key={sk.id} className="flex items-center justify-between p-3 rounded-lg border">
+                      <div>
+                        <p className="text-sm font-bold">{sk.skill_name}</p>
+                        <p className="text-xs text-muted-foreground capitalize">{sk.proficiency_level} • {sk.years_of_experience || 0} yrs exp</p>
+                      </div>
+                      <Button size="sm" variant="ghost" onClick={() => handleDeleteSkill(sk.id)} className="text-rose-500">
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base font-bold">My Certifications ({certifications.length})</CardTitle>
+              <CardDescription>Earned company certificates and external certifications.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form onSubmit={handleAddCert} className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <Input placeholder="Certificate Name *" value={certName} onChange={(e) => setCertName(e.target.value)} />
+                  <Input placeholder="Issuing Organization *" value={certOrg} onChange={(e) => setCertOrg(e.target.value)} />
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <Input placeholder="Credential ID" value={certCredId} onChange={(e) => setCertCredId(e.target.value)} />
+                  <Input type="date" value={certIssue} onChange={(e) => setCertIssue(e.target.value)} />
+                  <Input type="date" value={certExpiry} onChange={(e) => setCertExpiry(e.target.value)} />
+                </div>
+                <Button type="submit" disabled={submitting} variant="outline" className="w-full">
+                  <Plus className="h-4 w-4 mr-1.5" /> Add External Certification
+                </Button>
+              </form>
+              <div className="space-y-2">
+                {certifications.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4 text-center">No certifications added yet.</p>
+                ) : (
+                  certifications.map((c) => (
+                    <div key={c.id} className="flex items-center justify-between p-3 rounded-lg border">
+                      <div>
+                        <p className="text-sm font-bold">{c.name}</p>
+                        <p className="text-xs text-muted-foreground">{c.issuing_organization} {c.credential_id ? `• ID: ${c.credential_id}` : ''}</p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {c.credential_id?.startsWith('CERT-') && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              openCertificatePreview({
+                                credentialId: c.credential_id,
+                                courseName: c.name,
+                                recipientName: currentUserFullName,
+                                issueDate: c.issue_date || new Date().toISOString().slice(0, 10),
+                              })
+                            }
+                          >
+                            View
+                          </Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => handleDeleteCert(c.id)} className="text-rose-500">
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))
                 )}
               </div>
             </CardContent>
@@ -1207,1005 +2087,449 @@ export default function TrainingAndSkillsPage() {
         </div>
       )}
 
-      {/* =========================================================================
-          ADMIN TAB 1: EXECUTIVE DASHBOARD
-      ========================================================================== */}
-      {isAdmin && activeTab === 'dashboard' && (
-        <div className="space-y-6 animate-fadeIn">
-          {/* Executive KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-md">
-              <CardContent className="pt-4 flex items-center gap-3">
-                <div className="p-3 bg-[#f87941]/10 rounded-xl"><GraduationCap className="h-5 w-5 text-[#f87941]" /></div>
-                <div>
-                  <p className="text-xs text-muted-foreground font-semibold">Active Enrolments</p>
-                  <h3 className="text-2xl font-bold">{enrollments.filter(e => e.status !== 'completed').length} Learners</h3>
+      {/* ===================================================================
+          SHARED TAB: VERIFY CERTIFICATE
+      ==================================================================== */}
+      {activeTab === 'verify' && (
+        <Card className="max-w-2xl mx-auto">
+          <CardHeader>
+            <CardTitle className="text-base font-bold flex items-center gap-2">
+              <FileCheck2 className="h-5 w-5 text-[#f87941]" />
+              Verify Training Certificate
+            </CardTitle>
+            <CardDescription>
+              Enter a Certificate ID (e.g. CERT-2026-123456) to verify if it was officially issued by {companyBranding.companyName}.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <form onSubmit={handleVerifyCertificate} className="flex gap-2">
+              <Input
+                placeholder="Enter Certificate ID (e.g. CERT-2026-849201)"
+                value={verifyCode}
+                onChange={(e) => setVerifyCode(e.target.value)}
+                className="font-mono text-xs"
+              />
+              <Button type="submit" disabled={verifying} className="bg-[#f87941] hover:bg-[#e06634] text-white">
+                {verifying ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Verify'}
+              </Button>
+            </form>
+
+            {verifyResult && (
+              verifyResult.valid ? (
+                <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2">
+                  <div className="flex items-center gap-2 text-emerald-600 font-bold text-sm">
+                    <CheckCircle2 className="h-5 w-5" />
+                    Valid & Verified Certificate
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+                    <div><span className="text-muted-foreground">Certificate ID:</span> <span className="font-mono font-bold">{verifyResult.certificate?.credentialId}</span></div>
+                    <div><span className="text-muted-foreground">Recipient:</span> <span className="font-bold">{verifyResult.certificate?.recipientName}</span></div>
+                    <div><span className="text-muted-foreground">Course:</span> <span className="font-bold">{verifyResult.certificate?.courseName}</span></div>
+                    <div><span className="text-muted-foreground">Issued By:</span> <span className="font-bold">{verifyResult.branding?.companyName}</span></div>
+                    <div><span className="text-muted-foreground">Issue Date:</span> <span className="font-semibold">{verifyResult.certificate?.issueDate || '—'}</span></div>
+                    <div><span className="text-muted-foreground">Status:</span> <Badge className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20">Verified</Badge></div>
+                  </div>
                 </div>
-              </CardContent>
-            </Card>
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-md">
-              <CardContent className="pt-4 flex items-center gap-3">
-                <div className="p-3 bg-emerald-500/10 rounded-xl"><CheckCircle2 className="h-5 w-5 text-emerald-500" /></div>
-                <div>
-                  <p className="text-xs text-muted-foreground font-semibold">Completion Ratio</p>
-                  <h3 className="text-2xl font-bold">
-                    {enrollments.length > 0 ? Math.round((enrollments.filter(e => e.status === 'completed').length / enrollments.length) * 100) : 100}%
+              ) : (
+                <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/5 flex items-center gap-2 text-rose-600 text-sm font-semibold">
+                  <ShieldAlert className="h-5 w-5 shrink-0" />
+                  {verifyResult.message || 'Certificate ID not found or invalid.'}
+                </div>
+              )
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ===================================================================
+          MODAL: STUDY MATERIAL & ASSESSMENT TEST (EMPLOYEE)
+      ==================================================================== */}
+      <Dialog open={Boolean(learningEnrollment)} onOpenChange={(open) => !open && setLearningEnrollment(null)}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold">
+              {learningEnrollment?.training_programs?.title || 'Course Learning'}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {learningStep === 'study'
+                ? 'Step 1 of 2: Read the course material carefully before taking the assessment.'
+                : learningStep === 'quiz'
+                  ? `Step 2 of 2: Pass with at least ${activeAssessment?.pass_percentage || learningEnrollment?.training_programs?.passing_criteria || 70}% to earn your certificate.`
+                  : 'Assessment Result'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {learningStep === 'study' && (
+            <div className="space-y-4 pt-2">
+              <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-zinc-900/50 space-y-2">
+                <div className="text-xs font-bold text-[#f87941] uppercase tracking-wider">Course Study Material</div>
+                <p className="text-sm whitespace-pre-line leading-relaxed">
+                  {learningEnrollment?.training_programs?.description || 'No study material provided.'}
+                </p>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setLearningEnrollment(null)}>Close</Button>
+                <Button onClick={handleProceedToQuiz} className="bg-[#f87941] hover:bg-[#e06634] text-white">
+                  I Have Studied — Start Test
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {learningStep === 'quiz' && (
+            <div className="space-y-4 pt-2">
+              {!activeAssessment || !Array.isArray(activeAssessment.questions) || activeAssessment.questions.length === 0 ? (
+                <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/5 text-xs text-amber-700 dark:text-amber-400">
+                  No test questions have been configured for this course yet. Please ask your HR / Admin to add test questions.
+                </div>
+              ) : (
+                <>
+                  {activeAssessment.questions.map((q: any, idx: number) => {
+                    const qKey = q.id !== undefined ? String(q.id) : String(idx);
+                    return (
+                      <div key={qKey} className="p-3.5 rounded-xl border space-y-2">
+                        <p className="text-sm font-bold">
+                          {idx + 1}. {q.q}
+                        </p>
+                        <div className="space-y-1.5">
+                          {(q.options || []).map((opt: string, oIdx: number) => (
+                            <label
+                              key={oIdx}
+                              className={`flex items-center gap-2.5 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                quizAnswers[qKey] === opt
+                                  ? 'border-[#f87941] bg-[#f87941]/10 font-semibold'
+                                  : 'hover:bg-accent/50'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name={`q-${qKey}`}
+                                value={opt}
+                                checked={quizAnswers[qKey] === opt}
+                                onChange={() => setQuizAnswers((prev) => ({ ...prev, [qKey]: opt }))}
+                              />
+                              <span>{opt}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div className="flex justify-between pt-2">
+                    <Button variant="outline" onClick={() => setLearningStep('study')}>Back to Study Material</Button>
+                    <Button
+                      onClick={handleSubmitAssessment}
+                      disabled={submitting}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      {submitting ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : null}
+                      Submit Test
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {learningStep === 'result' && assessmentResult && (
+            <div className="space-y-4 pt-2 text-center">
+              {assessmentResult.passed ? (
+                <div className="p-6 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 space-y-3">
+                  <CheckCircle2 className="h-12 w-12 text-emerald-500 mx-auto" />
+                  <h3 className="text-xl font-bold text-emerald-600">Congratulations! You Passed</h3>
+                  <p className="text-sm text-muted-foreground">
+                    Score: <span className="font-bold text-foreground">{assessmentResult.score}%</span> ({assessmentResult.correctCount}/{assessmentResult.totalQuestions} correct)
+                  </p>
+                  <p className="text-xs font-mono">Certificate ID: {assessmentResult.credentialId}</p>
+                  <div className="flex justify-center gap-2 pt-2">
+                    <Button
+                      onClick={() => {
+                        const certId = assessmentResult.credentialId;
+                        const courseName = learningEnrollment?.training_programs?.title || 'Training Course';
+                        setLearningEnrollment(null);
+                        openCertificatePreview({
+                          credentialId: certId,
+                          courseName,
+                          recipientName: currentUserFullName,
+                          issueDate: new Date().toISOString().slice(0, 10),
+                          score: assessmentResult.score,
+                        });
+                      }}
+                      className="bg-[#f87941] hover:bg-[#e06634] text-white"
+                    >
+                      <Award className="h-4 w-4 mr-1.5" /> View & Print Certificate
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-6 rounded-2xl border border-rose-500/30 bg-rose-500/5 space-y-3">
+                  <ShieldAlert className="h-12 w-12 text-rose-500 mx-auto" />
+                  <h3 className="text-xl font-bold text-rose-600">Not Passed Yet</h3>
+                  <p className="text-sm text-muted-foreground">{assessmentResult.message}</p>
+                  <div className="flex justify-center gap-2 pt-2">
+                    <Button variant="outline" onClick={() => setLearningStep('study')}>Review Material</Button>
+                    <Button onClick={() => { setQuizAnswers({}); setLearningStep('quiz'); }} className="bg-[#f87941] text-white">
+                      Retry Test
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ===================================================================
+          MODAL: EDIT ASSESSMENT QUIZ (ADMIN)
+      ==================================================================== */}
+      <Dialog open={Boolean(quizEditProgram)} onOpenChange={(open) => !open && setQuizEditProgram(null)}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">Edit Assessment: {quizEditProgram?.title}</DialogTitle>
+            <DialogDescription className="text-xs">Configure passing percentage and test questions.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 pt-2">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <Label className="text-xs font-semibold">Passing %:</Label>
+                <Input type="number" min="10" max="100" value={editPassPct} onChange={(e) => setEditPassPct(e.target.value)} className="w-24 h-8" />
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setEditQuizDrafts((prev) => [...prev, emptyQuestion(prev.length + 1)])}>
+                <Plus className="h-3.5 w-3.5 mr-1" /> Add Question
+              </Button>
+            </div>
+            {editQuizDrafts.map((qItem, qIdx) => (
+              <div key={qIdx} className="p-3 rounded-lg border space-y-2">
+                <div className="flex justify-between items-center">
+                  <span className="text-xs font-bold">Q{qIdx + 1}</span>
+                  {editQuizDrafts.length > 1 && (
+                    <Button size="sm" variant="ghost" className="h-6 text-rose-500" onClick={() => setEditQuizDrafts((p) => p.filter((_, i) => i !== qIdx))}>
+                      Remove
+                    </Button>
+                  )}
+                </div>
+                <Input
+                  placeholder="Question"
+                  value={qItem.q}
+                  onChange={(e) => setEditQuizDrafts((p) => p.map((it, i) => (i === qIdx ? { ...it, q: e.target.value } : it)))}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  {qItem.options.map((opt, oIdx) => (
+                    <Input
+                      key={oIdx}
+                      placeholder={`Option ${oIdx + 1}`}
+                      value={opt}
+                      onChange={(e) =>
+                        setEditQuizDrafts((p) =>
+                          p.map((it, i) => {
+                            if (i !== qIdx) return it;
+                            const nextOpts = [...it.options] as [string, string, string, string];
+                            nextOpts[oIdx] = e.target.value;
+                            return { ...it, options: nextOpts };
+                          })
+                        )
+                      }
+                    />
+                  ))}
+                </div>
+                <select
+                  className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+                  value={qItem.correct}
+                  onChange={(e) => setEditQuizDrafts((p) => p.map((it, i) => (i === qIdx ? { ...it, correct: e.target.value } : it)))}
+                >
+                  <option value="">-- Select Correct Answer --</option>
+                  {qItem.options.filter((o) => o.trim()).map((opt, oIdx) => (
+                    <option key={oIdx} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </div>
+            ))}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setQuizEditProgram(null)}>Cancel</Button>
+              <Button onClick={handleSaveQuizForProgram} disabled={submitting} className="bg-[#f87941] text-white">Save Test</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ===================================================================
+          MODAL: EDIT SCHEDULED SESSION (ADMIN)
+      ==================================================================== */}
+      <Dialog open={Boolean(editingSession)} onOpenChange={(open) => !open && setEditingSession(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">Edit Scheduled Session</DialogTitle>
+            <DialogDescription className="text-xs">Update the topic, date/time, venue, or meeting link.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleUpdateSession} className="space-y-3 pt-2">
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Course / Topic</Label>
+              <select
+                className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+                value={editSessProgId === 'custom' ? 'custom' : (editSessProgId || '')}
+                onChange={(e) => setEditSessProgId(e.target.value === 'custom' ? 'custom' : Number(e.target.value))}
+              >
+                {programs.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+                <option value="custom">+ Write New Custom Topic...</option>
+              </select>
+            </div>
+            {editSessProgId === 'custom' && (
+              <Input
+                value={editSessCustomTopic}
+                onChange={(e) => setEditSessCustomTopic(e.target.value)}
+                placeholder="Enter custom session topic"
+              />
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Start</Label>
+                <Input type="datetime-local" value={editSessStart} onChange={(e) => setEditSessStart(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">End</Label>
+                <Input type="datetime-local" value={editSessEnd} onChange={(e) => setEditSessEnd(e.target.value)} />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Venue / Room</Label>
+              <Input value={editSessVenue} onChange={(e) => setEditSessVenue(e.target.value)} placeholder="Venue / Room (Optional)" />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Meeting Link</Label>
+              <Input value={editSessLink} onChange={(e) => setEditSessLink(e.target.value)} placeholder="Meeting Link (Optional)" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setEditingSession(null)}>Cancel</Button>
+              <Button type="submit" disabled={submitting} className="bg-[#f87941] hover:bg-[#e06634] text-white">Save Changes</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ===================================================================
+          MODAL: BRANDED OFFICIAL CERTIFICATE (A4 LANDSCAPE CORPORATE DESIGN)
+      ==================================================================== */}
+      <Dialog open={Boolean(activeCertificate)} onOpenChange={(open) => !open && setActiveCertificate(null)}>
+        <DialogContent className="max-w-4xl p-4 sm:p-6">
+          <div className="flex items-center justify-between no-print pb-2">
+            <span className="text-xs font-semibold text-muted-foreground">Official A4 Landscape Certificate Preview</span>
+            <Button
+              size="sm"
+              onClick={handleDownloadCertificatePdf}
+              disabled={downloadingCert}
+              className="bg-[#f87941] hover:bg-[#e06634] text-white"
+            >
+              {downloadingCert ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <Award className="h-4 w-4 mr-1.5" />}
+              Download PDF
+            </Button>
+          </div>
+
+          {activeCertificate && (
+            <div
+              id="certificatePrintArea"
+              className="relative bg-[#FFFEFA] text-slate-900 p-8 md:p-10 border-[6px] border-[#071A4D] shadow-inner text-center flex flex-col justify-between min-h-[480px]"
+            >
+              {/* Inner Gold Ornamental Frame */}
+              <div className="pointer-events-none absolute inset-2.5 border-2 border-[#C59B27]" />
+
+              {/* Top: Company Logo & Name */}
+              <div className="relative z-10 flex flex-col items-center gap-2 pt-2">
+                <div className="flex items-center justify-center gap-3">
+                  {activeCertificate.branding?.logoUrl && (
+                    <img
+                      src={activeCertificate.branding.logoUrl}
+                      alt={activeCertificate.branding.companyName}
+                      className="h-12 w-12 object-contain"
+                    />
+                  )}
+                  <h2 className="text-lg md:text-xl font-extrabold uppercase tracking-[0.2em] text-[#071A4D]">
+                    {activeCertificate.branding?.companyName || 'Company'}
+                  </h2>
+                </div>
+                <div className="w-24 h-0.5 bg-[#C59B27] mt-1" />
+              </div>
+
+              {/* Center: Title, Recipient & Course */}
+              <div className="relative z-10 space-y-4 my-4">
+                <div className="space-y-1">
+                  <h1 className="text-3xl md:text-4xl font-serif font-bold tracking-[0.12em] text-[#071A4D] uppercase">
+                    Certificate
+                  </h1>
+                  <p className="text-xs uppercase tracking-[0.35em] text-[#B8860B] font-bold">
+                    of Completion
+                  </p>
+                </div>
+
+                <p className="text-xs italic text-slate-500 pt-1">This certificate is proudly presented to</p>
+
+                <div className="inline-block border-b-2 border-[#C59B27]/70 pb-1.5 px-10">
+                  <h3 className="text-3xl md:text-4xl font-serif font-bold text-[#071A4D]">
+                    {activeCertificate.recipientName}
                   </h3>
                 </div>
-              </CardContent>
-            </Card>
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-md">
-              <CardContent className="pt-4 flex items-center gap-3">
-                <div className="p-3 bg-indigo-500/10 rounded-xl"><BookOpen className="h-5 w-5 text-indigo-500" /></div>
-                <div>
-                  <p className="text-xs text-muted-foreground font-semibold">Published Courses</p>
-                  <h3 className="text-2xl font-bold">{programs.length} Modules</h3>
-                </div>
-              </CardContent>
-            </Card>
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-md">
-              <CardContent className="pt-4 flex items-center gap-3">
-                <div className="p-3 bg-amber-500/10 rounded-xl"><Award className="h-5 w-5 text-amber-500" /></div>
-                <div>
-                  <p className="text-xs text-muted-foreground font-semibold">Logged Certifications</p>
-                  <h3 className="text-2xl font-bold">{certificationsList.length} Accreditations</h3>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <Card className="lg:col-span-2 border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader>
-                <CardTitle className="text-md flex items-center gap-2">
-                  <Sparkles className="h-4.5 w-4.5 text-[#f87941]" />
-                  Competency Framework & Skills Coverage
-                </CardTitle>
-                <CardDescription>Live database mapping of required competencies against workforce matrix records.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="bg-slate-50 dark:bg-zinc-900/50 p-4 rounded-xl space-y-3 border text-xs">
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-slate-800 dark:text-slate-200">Company Designation Framework</span>
-                    <Badge className="bg-[#f87941]/10 text-[#f87941] border-none font-bold">
-                      {competencies.length} Competencies Active
-                    </Badge>
-                  </div>
-                  <p className="text-slate-500">
-                    Target skills configured for roles: {Array.from(new Set(competencies.map(c => c.designation))).join(', ') || 'None set'}.
+                <div className="space-y-1.5 max-w-xl mx-auto pt-1">
+                  <p className="text-xs text-slate-600">
+                    for successfully completing the corporate training program &amp; passing the required assessment for
                   </p>
-                  <div className="flex gap-2">
-                    <Button size="sm" variant="outline" className="text-xs h-7 border-[#f87941]/30 hover:bg-[#f87941]/5 text-[#f87941]" onClick={() => setActiveTab('enrolments')}>
-                      Nominate Employee
-                    </Button>
-                    <Button size="sm" variant="ghost" className="text-xs h-7 text-slate-500" onClick={() => setActiveTab('competency')}>
-                      Manage Framework
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="bg-slate-50 dark:bg-zinc-900/50 p-4 rounded-xl space-y-3 border text-xs">
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-slate-800 dark:text-slate-200">Classroom Scheduling Index</span>
-                    <Badge className="bg-emerald-500/10 text-emerald-500 border-none font-bold">
-                      {sessions.length} Sessions Scheduled
-                    </Badge>
-                  </div>
-                  <p className="text-slate-500">
-                    Instructors directory has {instructors.length} registered trainers with active course delivery slots.
+                  <p className="text-base md:text-lg font-extrabold text-slate-900 leading-snug">
+                    {activeCertificate.courseName}
                   </p>
-                  <div className="flex gap-2">
-                    <Button size="sm" variant="outline" className="text-xs h-7 border-emerald-500/30 text-emerald-600 hover:bg-emerald-50" onClick={() => setActiveTab('schedules')}>
-                      View Schedules
-                    </Button>
+                  {activeCertificate.score !== undefined && activeCertificate.score !== null && (
+                    <span className="inline-block text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-0.5 rounded-full">
+                      Assessment Score: {activeCertificate.score}%
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Bottom: Issue Date / ID, Stamp, Authorized Signature */}
+              <div className="relative z-10 grid grid-cols-3 gap-4 items-end pt-4 border-t border-slate-200/80 text-xs">
+                <div className="text-left space-y-1">
+                  <p className="text-slate-500 whitespace-nowrap">
+                    Issue Date:{' '}
+                    <span className="font-bold text-slate-800">
+                      {new Date(activeCertificate.issueDate).toLocaleDateString('en-GB', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </span>
+                  </p>
+                  <p className="text-slate-500 whitespace-nowrap">
+                    Certificate ID:{' '}
+                    <span className="font-mono font-bold text-[#071A4D]">{activeCertificate.credentialId}</span>
+                  </p>
+                </div>
+
+                <div className="flex justify-center items-center">
+                  {activeCertificate.branding?.stampUrl && (
+                    <img
+                      src={activeCertificate.branding.stampUrl}
+                      alt="Company Stamp"
+                      className="h-16 w-16 object-contain"
+                    />
+                  )}
+                </div>
+
+                <div className="text-center flex flex-col items-center">
+                  {activeCertificate.branding?.signatureUrl && (
+                    <img
+                      src={activeCertificate.branding.signatureUrl}
+                      alt="Authorized Signature"
+                      className="h-10 max-w-[130px] object-contain mb-1"
+                    />
+                  )}
+                  <div className="border-t border-slate-400 w-44 pt-1">
+                    <p className="font-bold text-slate-900">{activeCertificate.branding?.signatoryName || 'Authorized Signatory'}</p>
+                    <p className="text-[10px] text-slate-500">{activeCertificate.branding?.signatoryTitle || 'HR & L&D Director'}</p>
                   </div>
                 </div>
-              </CardContent>
-            </Card>
-
-            <Card className="lg:col-span-1 border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader><CardTitle className="text-md">Popular Learning Modules</CardTitle></CardHeader>
-              <CardContent className="space-y-3 text-xs">
-                {programs.slice(0, 4).map((p, i) => (
-                  <div key={p.id} className="p-3 border rounded-xl flex items-center justify-between hover:bg-slate-50 dark:hover:bg-zinc-900/30">
-                    <div>
-                      <p className="font-bold text-slate-800 dark:text-slate-200">{p.title}</p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">{p.category} • {p.difficulty_level} • {p.duration_hours}h</p>
-                    </div>
-                    <Badge className="bg-[#f87941]/10 text-[#f87941] border-none font-bold">#{i + 1}</Badge>
-                  </div>
-                ))}
-                {programs.length === 0 && <p className="text-slate-400 italic py-4 text-center">No catalogued courses found in database.</p>}
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          TAB 2: LEARNING CATALOGUE (Admin & Employee)
-      ========================================================================== */}
-      {activeTab === 'catalogue' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fadeIn">
-          {/* Admin Course Creation Form */}
-          {isAdmin && (
-            <div className="lg:col-span-1">
-              <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-                <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                  <CardTitle className="text-md flex items-center gap-2">
-                    <Plus className="h-4.5 w-4.5 text-[#f87941]" /> Define Catalogue Course
-                  </CardTitle>
-                  <CardDescription>Configure course parameters, difficulty, pricing, and credits.</CardDescription>
-                </CardHeader>
-                <CardContent className="pt-4">
-                  <form onSubmit={createProgram} className="space-y-3 text-xs">
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <Label htmlFor="prog-code">Course Code</Label>
-                        <Input id="prog-code" placeholder="e.g. GIT-101" value={progCode} onChange={e => setProgCode(e.target.value)} required className="h-8 text-xs mt-1" />
-                      </div>
-                      <div>
-                        <Label htmlFor="prog-title">Course Title</Label>
-                        <Input id="prog-title" placeholder="Advanced Git" value={progTitle} onChange={e => setProgTitle(e.target.value)} required className="h-8 text-xs mt-1" />
-                      </div>
-                    </div>
-                    <div>
-                      <Label htmlFor="prog-desc">Objectives / Description</Label>
-                      <Input id="prog-desc" placeholder="Course goals..." value={progDesc} onChange={e => setProgDesc(e.target.value)} className="h-8 text-xs mt-1" />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <Label htmlFor="prog-category">Category</Label>
-                        <select id="prog-category" value={progCategory} onChange={e => setProgCategory(e.target.value)} className="w-full border rounded-lg p-1.5 mt-1 bg-transparent text-xs border-input h-8 outline-none">
-                          <option value="Technical">Technical</option>
-                          <option value="Soft Skills">Soft Skills</option>
-                          <option value="Compliance">Compliance</option>
-                          <option value="Leadership">Leadership</option>
-                          <option value="Security">Security</option>
-                        </select>
-                      </div>
-                      <div>
-                        <Label htmlFor="prog-subcategory">Subcategory</Label>
-                        <Input id="prog-subcategory" placeholder="e.g. CI/CD" value={progSubcat} onChange={e => setProgSubcat(e.target.value)} className="h-8 text-xs mt-1" />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
-                        <Label htmlFor="prog-difficulty">Difficulty</Label>
-                        <select id="prog-difficulty" value={progDifficulty} onChange={e => setProgDifficulty(e.target.value)} className="w-full border rounded-lg p-1.5 mt-1 bg-transparent text-xs border-input h-8 outline-none">
-                          <option value="Beginner">Beginner</option>
-                          <option value="Intermediate">Intermediate</option>
-                          <option value="Advanced">Advanced</option>
-                          <option value="Expert">Expert</option>
-                        </select>
-                      </div>
-                      <div>
-                        <Label htmlFor="prog-method">Method</Label>
-                        <select id="prog-method" value={progMethod} onChange={e => setProgMethod(e.target.value)} className="w-full border rounded-lg p-1.5 mt-1 bg-transparent text-xs border-input h-8 outline-none">
-                          <option value="Self-Paced">Self-Paced</option>
-                          <option value="Classroom">Classroom</option>
-                          <option value="Hybrid">Hybrid</option>
-                        </select>
-                      </div>
-                      <div>
-                        <Label htmlFor="prog-inst">Instructor</Label>
-                        <Input id="prog-inst" placeholder="Trainer name" value={progInstructor} onChange={e => setProgInstructor(e.target.value)} className="h-8 text-xs mt-1" />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
-                        <Label htmlFor="prog-hours">Hours</Label>
-                        <Input id="prog-hours" type="number" placeholder="10" value={progHours} onChange={e => setProgHours(e.target.value)} className="h-8 text-xs mt-1" />
-                      </div>
-                      <div>
-                        <Label htmlFor="prog-credits">CE Credits</Label>
-                        <Input id="prog-credits" type="number" placeholder="2" value={progCredits} onChange={e => setProgCredits(e.target.value)} className="h-8 text-xs mt-1" />
-                      </div>
-                      <div>
-                        <Label htmlFor="prog-validity">Validity (Days)</Label>
-                        <Input id="prog-validity" type="number" placeholder="365" value={progValidity} onChange={e => setProgValidity(e.target.value)} className="h-8 text-xs mt-1" />
-                      </div>
-                    </div>
-                    <Button type="submit" disabled={submitting} className="w-full bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9">
-                      {submitting ? 'Publishing...' : 'Publish Course Program'}
-                    </Button>
-                  </form>
-                </CardContent>
-              </Card>
+              </div>
             </div>
           )}
-
-          {/* Catalogue List */}
-          <div className={isAdmin ? 'lg:col-span-2 space-y-4' : 'lg:col-span-3 space-y-4'}>
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                  <div>
-                    <CardTitle className="text-md">Course Catalogue Directory</CardTitle>
-                    <CardDescription>Browse available training modules, curriculum, and enroll.</CardDescription>
-                  </div>
-                  <div className="flex gap-2 w-full sm:w-auto">
-                    <div className="relative flex-1 sm:w-48">
-                      <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-                      <Input
-                        placeholder="Search courses..."
-                        value={catalogueSearch}
-                        onChange={e => setCatalogueSearch(e.target.value)}
-                        className="pl-8 h-8 text-xs"
-                      />
-                    </div>
-                    <select
-                      value={catalogueCategoryFilter}
-                      onChange={e => setCatalogueCategoryFilter(e.target.value)}
-                      className="border rounded-lg px-2 bg-transparent text-xs border-input h-8 outline-none"
-                    >
-                      <option value="All">All Categories</option>
-                      <option value="Technical">Technical</option>
-                      <option value="Compliance">Compliance</option>
-                      <option value="Security">Security</option>
-                      <option value="Soft Skills">Soft Skills</option>
-                      <option value="Leadership">Leadership</option>
-                    </select>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <div className="space-y-3 text-xs">
-                  {filteredPrograms.map(p => {
-                    const isEnrolled = enrollments.some(e => e.program_id === p.id && (!selectedEmpId || e.employee_id === selectedEmpId));
-                    return (
-                      <div key={p.id} className="p-4 border rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 hover:bg-slate-50 dark:hover:bg-zinc-900/30">
-                        <div className="space-y-1.5 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-[10px] text-[#f87941] font-bold bg-[#f87941]/10 px-1.5 py-0.5 rounded">
-                              {p.code || 'LMS'}
-                            </span>
-                            <span className="font-bold text-slate-800 dark:text-slate-200 text-sm">{p.title}</span>
-                          </div>
-                          <p className="text-slate-500 leading-relaxed">{p.description || 'No description recorded.'}</p>
-                          <div className="flex flex-wrap gap-3 text-[11px] text-slate-400">
-                            <span>Category: <strong className="text-slate-600 dark:text-slate-300">{p.category}</strong></span>
-                            <span>Difficulty: <strong className="text-slate-600 dark:text-slate-300">{p.difficulty_level}</strong></span>
-                            <span>Duration: <strong className="text-slate-600 dark:text-slate-300">{p.duration_hours}h</strong></span>
-                            <span>Credits: <strong className="text-slate-600 dark:text-slate-300">{p.ce_credits || 0} pts</strong></span>
-                            <span>Method: <strong className="text-slate-600 dark:text-slate-300">{p.delivery_method}</strong></span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {isEnrolled ? (
-                            <Badge className="bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 font-bold px-3 py-1 text-xs">
-                              <Check className="h-3 w-3 mr-1" /> Enrolled
-                            </Badge>
-                          ) : (
-                            <Button 
-                              size="sm" 
-                              className="bg-[#f87941] hover:bg-[#e06634] text-white text-xs font-semibold h-8"
-                              onClick={() => selfEnroll(p.id)}
-                              disabled={submitting}
-                            >
-                              Enroll Now
-                            </Button>
-                          )}
-                          {isAdmin && (
-                            <Button 
-                              size="sm" 
-                              variant="ghost" 
-                              className="text-rose-500 hover:text-rose-700 hover:bg-rose-50 p-1.5 h-8 w-8"
-                              onClick={() => deleteProgram(p.id, p.title)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {filteredPrograms.length === 0 && (
-                    <p className="text-slate-400 italic py-8 text-center">No courses match the criteria.</p>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          TAB 3: CLASS SCHEDULES / CALENDAR (Admin & Employee)
-      ========================================================================== */}
-      {activeTab === 'schedules' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fadeIn">
-          {/* Admin Schedule Creation Form */}
-          {isAdmin && (
-            <div className="lg:col-span-1">
-              <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-                <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                  <CardTitle className="text-md flex items-center gap-2">
-                    <Calendar className="h-4.5 w-4.5 text-[#f87941]" /> Schedule Class Session
-                  </CardTitle>
-                  <CardDescription>Book trainer, classroom, meeting link, and capacity.</CardDescription>
-                </CardHeader>
-                <CardContent className="pt-4">
-                  <form onSubmit={createSession} className="space-y-3 text-xs">
-                    <div>
-                      <Label htmlFor="sess-course">Select Course Program</Label>
-                      <select id="sess-course" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={selectedCourseId || ''} onChange={e => setSelectedCourseId(Number(e.target.value))}>
-                        {programs.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <Label htmlFor="sess-trainer">Assign Instructor</Label>
-                      <select id="sess-trainer" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={selectedTrainerId || ''} onChange={e => setSelectedTrainerId(Number(e.target.value))}>
-                        <option value="">No Instructor Assigned</option>
-                        {instructors.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <Label htmlFor="sess-start">Start Date & Time</Label>
-                        <Input id="sess-start" type="datetime-local" value={sessStart} onChange={e => setSessStart(e.target.value)} required className="h-8 text-xs mt-1" />
-                      </div>
-                      <div>
-                        <Label htmlFor="sess-end">End Date & Time</Label>
-                        <Input id="sess-end" type="datetime-local" value={sessEnd} onChange={e => setSessEnd(e.target.value)} required className="h-8 text-xs mt-1" />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <Label htmlFor="sess-venue">Venue / Room</Label>
-                        <Input id="sess-venue" placeholder="Room 402 / Zoom" value={sessVenue} onChange={e => setSessVenue(e.target.value)} className="h-8 text-xs mt-1" />
-                      </div>
-                      <div>
-                        <Label htmlFor="sess-link">Meeting Link (Virtual)</Label>
-                        <Input id="sess-link" placeholder="https://meet.google.com/..." value={sessLink} onChange={e => setSessLink(e.target.value)} className="h-8 text-xs mt-1" />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <Label htmlFor="sess-capacity">Capacity Limit</Label>
-                        <Input id="sess-capacity" type="number" value={sessCapacity} onChange={e => setSessCapacity(e.target.value)} className="h-8 text-xs mt-1" />
-                      </div>
-                      <div>
-                        <Label htmlFor="sess-wait">Waitlist Limit</Label>
-                        <Input id="sess-wait" type="number" value={sessWaitlist} onChange={e => setSessWaitlist(e.target.value)} className="h-8 text-xs mt-1" />
-                      </div>
-                    </div>
-                    <Button type="submit" disabled={submitting} className="w-full bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9">
-                      {submitting ? 'Scheduling...' : 'Schedule Class Session'}
-                    </Button>
-                  </form>
-                </CardContent>
-              </Card>
-            </div>
-          )}
-
-          {/* Schedules List */}
-          <div className={isAdmin ? 'lg:col-span-2 space-y-4' : 'lg:col-span-3 space-y-4'}>
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md">Scheduled Training Classes</CardTitle>
-                <CardDescription>Live classroom, workshop, and webinar session slots.</CardDescription>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <div className="space-y-3 text-xs">
-                  {sessions.map(s => (
-                    <div key={s.id} className="p-4 border rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-900/30 space-y-2">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <p className="font-bold text-slate-800 dark:text-slate-200 text-sm">
-                            {s.training_programs?.title || 'Course Session'}
-                          </p>
-                          <p className="text-slate-400 mt-0.5">Instructor: {s.training_instructors?.name || 'Assigned Lead'}</p>
-                        </div>
-                        <Badge className="bg-emerald-500/10 text-emerald-500 border-none uppercase tracking-wider font-bold">
-                          {s.status}
-                        </Badge>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t text-[11px] text-slate-400">
-                        <span className="flex items-center gap-1.5"><Clock className="h-3.5 w-3.5 text-[#f87941]" /> Start: {new Date(s.start_date).toLocaleString()}</span>
-                        <span className="flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5 text-[#f87941]" /> Venue: {s.venue || 'Virtual Online'}</span>
-                        {s.meeting_link && (
-                          <a href={s.meeting_link} target="_blank" rel="noreferrer" className="text-[#f87941] underline flex items-center gap-1 font-semibold">
-                            <Share2 className="h-3.5 w-3.5" /> Join Live Meeting
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                  {sessions.length === 0 && <p className="text-slate-400 italic py-8 text-center">No active class schedules mapped yet.</p>}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          ADMIN TAB 4: NOMINATIONS & ENROLMENTS
-      ========================================================================== */}
-      {isAdmin && activeTab === 'enrolments' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fadeIn">
-          <div className="lg:col-span-1">
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md flex items-center gap-2"><UserCheck className="h-4.5 w-4.5 text-[#f87941]" /> Nominate Employee</CardTitle>
-                <CardDescription>Nominate any employee into course or scheduled session.</CardDescription>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <form onSubmit={enrollEmployee} className="space-y-3 text-xs">
-                  <div>
-                    <Label htmlFor="enr-emp">Select Employee</Label>
-                    <select id="enr-emp" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={selectedEmpId || ''} onChange={e => {
-                      const empId = Number(e.target.value);
-                      handleEmployeeFocusChange(empId);
-                    }}>
-                      {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.firstName} {emp.lastName}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <Label htmlFor="enr-prog">Select Course Program</Label>
-                    <select id="enr-prog" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={selectedProgId || ''} onChange={e => setSelectedProgId(Number(e.target.value))}>
-                      {programs.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <Label htmlFor="enr-sess">Select Scheduled Session (Optional)</Label>
-                    <select id="enr-sess" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={selectedSessId || ''} onChange={e => setSelectedSessId(Number(e.target.value))}>
-                      <option value="">Self-paced / No session</option>
-                      {sessions.map(s => <option key={s.id} value={s.id}>{s.training_programs?.title} ({new Date(s.start_date).toLocaleDateString()})</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <Label htmlFor="enr-type">Enrolment Type</Label>
-                    <select id="enr-type" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={enrolType} onChange={e => setEnrolType(e.target.value)}>
-                      <option value="self">Self-Enrolment</option>
-                      <option value="manager">Manager Nomination</option>
-                      <option value="hr">HR Mandatory Induction</option>
-                      <option value="automatic">Automatic AI Path</option>
-                    </select>
-                  </div>
-                  <Button type="submit" disabled={submitting} className="w-full bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9">
-                    {submitting ? 'Nominating...' : 'Submit Nomination Enrolment'}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </div>
-
-          <div className="lg:col-span-2 space-y-4">
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md">Nominations Timelines & Learning Tracker</CardTitle>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <div className="space-y-3 text-xs">
-                  {enrollments.map(e => {
-                    const empName = employees.find(emp => emp.id === e.employee_id);
-                    return (
-                      <div key={e.id} className="p-4 border rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-900/30">
-                        <div className="flex justify-between items-center">
-                          <div>
-                            <p className="font-bold text-slate-800 dark:text-slate-200 text-sm">{e.training_programs?.title || 'Program'}</p>
-                            <p className="text-[10px] text-slate-400 mt-1">
-                              Enrolled: <strong className="text-slate-700 dark:text-slate-300">{empName ? `${empName.firstName} ${empName.lastName}` : `Employee #${e.employee_id}`}</strong> • Mode: <span className="font-semibold uppercase text-slate-500">{e.enrolment_type || 'self'}</span>
-                            </p>
-                          </div>
-                          <div className="text-right flex items-center gap-2">
-                            <div>
-                              <Badge className={`capitalize font-semibold border-none ${e.status === 'completed' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-indigo-500/10 text-indigo-500'}`}>{e.status}</Badge>
-                              <p className="text-[10px] text-slate-400 mt-1">{e.progress_percentage}% completed</p>
-                            </div>
-                            <Button size="sm" variant="ghost" className="text-rose-500 h-8 w-8 p-0" onClick={() => deleteEnrollment(e.id)}>
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </div>
-                        {e.status !== 'completed' && (
-                          <div className="flex gap-2 mt-4 justify-end border-t pt-3">
-                            <Button size="sm" variant="outline" className="text-xs h-7 border-[#f87941]/30 text-[#f87941] hover:bg-[#f87941]/5" onClick={() => updateEnrollmentProgress(e.id, e.progress_percentage, false)}>+25% Progress</Button>
-                            <Button size="sm" className="text-xs h-7 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => updateEnrollmentProgress(e.id, e.progress_percentage, true)}>Complete Track</Button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                  {enrollments.length === 0 && <p className="text-slate-400 italic py-8 text-center">No logged enrolments mapped in learning tracks.</p>}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          TAB 5 / EMPLOYEE TAB: SKILLS MATRIX & COMPETENCY FRAMEWORK
-      ========================================================================== */}
-      {((isAdmin && activeTab === 'competency') || (!isAdmin && activeTab === 'skills')) && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fadeIn">
-          <div className="lg:col-span-1 space-y-6">
-            {/* Add Competency Constraint (Admin Only) */}
-            {isAdmin && (
-              <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-                <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                  <CardTitle className="text-md flex items-center gap-2"><Plus className="h-4.5 w-4.5 text-[#f87941]" /> Add Competency Rule</CardTitle>
-                  <CardDescription>Model expected skill proficiencies by organizational roles.</CardDescription>
-                </CardHeader>
-                <CardContent className="pt-4">
-                  <form onSubmit={createCompetencyRule} className="space-y-3 text-xs">
-                    <div>
-                      <Label htmlFor="comp-designation">Select Designation</Label>
-                      <select id="comp-designation" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={compDesignation} onChange={e => setCompDesignation(e.target.value)}>
-                        <option value="Software Engineer">Software Engineer</option>
-                        <option value="Senior Software Engineer">Senior Software Engineer</option>
-                        <option value="Lead Architect">Lead Architect</option>
-                        <option value="DevOps Engineer">DevOps Engineer</option>
-                        <option value="QA Engineer">QA Engineer</option>
-                        <option value="HR Analyst">HR Analyst</option>
-                      </select>
-                    </div>
-                    <div>
-                      <Label htmlFor="comp-skill">Skill Name</Label>
-                      <Input id="comp-skill" placeholder="e.g. Next.js Server Actions" value={compSkillName} onChange={e => setCompSkillName(e.target.value)} required className="h-9 mt-1 text-xs" />
-                    </div>
-                    <div>
-                      <Label htmlFor="comp-level">Expected Proficiency</Label>
-                      <select id="comp-level" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={compRequiredLevel} onChange={e => setCompRequiredLevel(e.target.value)}>
-                        <option value="beginner">Beginner</option>
-                        <option value="intermediate">Intermediate</option>
-                        <option value="advanced">Advanced</option>
-                        <option value="expert">Expert</option>
-                      </select>
-                    </div>
-                    <Button type="submit" disabled={submitting} className="w-full bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9">
-                      {submitting ? 'Registering...' : 'Register Competency Rule'}
-                    </Button>
-                  </form>
-                </CardContent>
-              </Card>
-            )}
-
-            {/* Add Skill to Matrix (Both Admin & Employee) */}
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md flex items-center gap-2">
-                  <Plus className="h-4.5 w-4.5 text-[#f87941]" />
-                  {isAdmin ? 'Add Employee Skill Matrix' : 'Add Skill to My Profile'}
-                </CardTitle>
-                <CardDescription>Log technical competencies and years of experience.</CardDescription>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <form onSubmit={addSkill} className="space-y-3 text-xs">
-                  {isAdmin && (
-                    <div>
-                      <Label htmlFor="matrix-emp">Select Employee Target</Label>
-                      <select id="matrix-emp" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={selectedEmpId || ''} onChange={e => {
-                        const empId = Number(e.target.value);
-                        handleEmployeeFocusChange(empId);
-                      }}>
-                        {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.firstName} {emp.lastName}</option>)}
-                      </select>
-                    </div>
-                  )}
-                  <div>
-                    <Label htmlFor="matrix-skill">Skill Name</Label>
-                    <Input id="matrix-skill" placeholder="e.g. React.js, TypeScript, Docker" value={skillName} onChange={e => setSkillName(e.target.value)} required className="h-9 mt-1 text-xs" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <Label htmlFor="matrix-level">Proficiency</Label>
-                      <select id="matrix-level" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={skillLevel} onChange={e => setSkillLevel(e.target.value)}>
-                        <option value="beginner">Beginner</option>
-                        <option value="intermediate">Intermediate</option>
-                        <option value="advanced">Advanced</option>
-                        <option value="expert">Expert</option>
-                      </select>
-                    </div>
-                    <div>
-                      <Label htmlFor="matrix-exp">Experience (Years)</Label>
-                      <Input id="matrix-exp" type="number" placeholder="2" value={skillExp} onChange={e => setSkillExp(e.target.value)} className="h-9 mt-1 text-xs" />
-                    </div>
-                  </div>
-                  <Button type="submit" disabled={submitting} className="w-full bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9">
-                    {submitting ? 'Saving...' : 'Save Skill Matrix Record'}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </div>
-
-          <div className="lg:col-span-2 space-y-4">
-            {/* Target Skill Framework */}
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md">
-                  {isAdmin ? 'Designations Target Skill Framework' : `Expected Competencies for ${empDesignation}`}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  {(isAdmin ? competencies : designationCompetencies).map(c => (
-                    <div key={c.id} className="p-3 border rounded-xl flex justify-between items-center hover:bg-slate-50 dark:hover:bg-zinc-900/30">
-                      <div>
-                        <p className="font-bold text-slate-800 dark:text-slate-200">{c.designation}</p>
-                        <p className="text-slate-400 text-[10px] mt-0.5">Skill requirement: <span className="font-semibold text-slate-700 dark:text-slate-300">{c.skill_name}</span></p>
-                      </div>
-                      <Badge className="bg-slate-150 text-slate-700 border-none font-bold uppercase tracking-wider">{c.required_level}</Badge>
-                    </div>
-                  ))}
-                  {(isAdmin ? competencies : designationCompetencies).length === 0 && (
-                    <p className="col-span-full text-slate-400 italic py-6 text-center">No competency constraints registered for this designation yet.</p>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Current Active Skills Matrix from DB */}
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b flex flex-row justify-between items-center">
-                <CardTitle className="text-md">
-                  {isAdmin 
-                    ? `Active Skills Matrix (${employees.find(emp => emp.id === selectedEmpId)?.firstName || 'Selected Employee'})` 
-                    : 'My Logged Technical Skills Matrix'}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-                  {skills.map(s => (
-                    <div key={s.id} className="p-3.5 rounded-xl border flex justify-between items-center hover:bg-slate-50 dark:hover:bg-zinc-900/40">
-                      <div>
-                        <p className="font-bold text-slate-800 dark:text-slate-200">{s.skill_name}</p>
-                        <p className="text-slate-400 text-[10px] mt-0.5">{s.years_of_experience || 0} yrs experience</p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Badge className={`capitalize font-semibold border-none ${
-                          s.proficiency_level === 'expert' ? 'bg-purple-500/10 text-purple-500' :
-                          s.proficiency_level === 'advanced' ? 'bg-[#f87941]/10 text-[#f87941]' :
-                          'bg-slate-500/10 text-slate-500'
-                        }`}>
-                          {s.proficiency_level}
-                        </Badge>
-                        <Button size="sm" variant="ghost" className="text-rose-500 h-6 w-6 p-0" onClick={() => deleteSkill(s.id, s.skill_name)}>
-                          <X className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                  {skills.length === 0 && (
-                    <p className="col-span-full text-slate-400 italic py-8 text-center">No skill records logged in database yet. Add your skills using the form.</p>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          TAB 6 / EMPLOYEE TAB: ACCREDITATIONS & EXAM CENTRE (100% DB-BACKED)
-      ========================================================================== */}
-      {activeTab === 'certifications' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fadeIn">
-          {/* Add Certification Form */}
-          <div className="lg:col-span-1 space-y-6">
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md flex items-center gap-2">
-                  <Award className="h-4.5 w-4.5 text-[#f87941]" /> 
-                  {isAdmin ? 'Add Vendor Accreditation' : 'Upload My Certification'}
-                </CardTitle>
-                <CardDescription>Log credential verification, issuing organization, and validity dates.</CardDescription>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <form onSubmit={saveCertification} className="space-y-3 text-xs">
-                  {isAdmin && (
-                    <div>
-                      <Label htmlFor="cert-emp">Accredited Employee</Label>
-                      <select id="cert-emp" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={certEmployeeId || ''} onChange={e => {
-                        const empId = Number(e.target.value);
-                        handleEmployeeFocusChange(empId);
-                      }}>
-                        {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.firstName} {emp.lastName}</option>)}
-                      </select>
-                    </div>
-                  )}
-                  <div>
-                    <Label htmlFor="cert-name">Accreditation Title Name</Label>
-                    <Input id="cert-name" placeholder="AWS Certified Solutions Architect" value={certName} onChange={e => setCertName(e.target.value)} required className="h-9 mt-1 text-xs" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <Label htmlFor="cert-org">Issuing Organization</Label>
-                      <Input id="cert-org" placeholder="Amazon Web Services" value={certOrg} onChange={e => setCertOrg(e.target.value)} required className="h-9 mt-1 text-xs" />
-                    </div>
-                    <div>
-                      <Label htmlFor="cert-credid">Credential ID</Label>
-                      <Input id="cert-credid" placeholder="AWS-90284" value={certCredId} onChange={e => setCertCredId(e.target.value)} className="h-9 mt-1 text-xs" />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <Label htmlFor="cert-issue">Issue Date</Label>
-                      <Input id="cert-issue" type="date" value={certIssue} onChange={e => setCertIssue(e.target.value)} className="h-9 mt-1 text-xs" />
-                    </div>
-                    <div>
-                      <Label htmlFor="cert-expiry">Expiration Date</Label>
-                      <Input id="cert-expiry" type="date" value={certExpiry} onChange={e => setCertExpiry(e.target.value)} className="h-9 mt-1 text-xs" />
-                    </div>
-                  </div>
-                  <Button type="submit" disabled={submitting} className="w-full bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9">
-                    {submitting ? 'Logging...' : 'Save Certification Record'}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </div>
-
-          <div className="lg:col-span-2 space-y-4">
-            {/* Database-Backed Interactive Exam Suite */}
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                <div>
-                  <CardTitle className="text-md flex items-center gap-2">
-                    <Timer className="h-4.5 w-4.5 text-[#f87941]" /> Interactive Exam Suite (Database Powered)
-                  </CardTitle>
-                  <CardDescription>Live assessments configured in company training database.</CardDescription>
-                </div>
-                {!quizActive && assessments.length > 0 && (
-                  <div className="flex gap-2 items-center">
-                    <select
-                      value={selectedAssessmentId || ''}
-                      onChange={e => setSelectedAssessmentId(Number(e.target.value))}
-                      className="border rounded-lg px-2 bg-transparent text-xs border-input h-8 outline-none max-w-[200px]"
-                    >
-                      {assessments.map(a => (
-                        <option key={a.id} value={a.id}>{a.title}</option>
-                      ))}
-                    </select>
-                    <Button size="sm" className="bg-[#f87941] hover:bg-[#e06634] text-white text-xs h-8" onClick={startQuiz}>
-                      Start Exam Paper
-                    </Button>
-                  </div>
-                )}
-              </CardHeader>
-              <CardContent className="pt-4">
-                {quizActive && activeAssessment ? (
-                  <div className="space-y-4 text-xs">
-                    <div className="flex justify-between items-center p-3 bg-red-500/5 rounded-xl border border-red-500/20">
-                      <span className="font-bold text-red-500">{activeAssessment.title}</span>
-                      <span className="flex items-center gap-1.5 font-bold text-red-500">
-                        <Clock className="h-4 w-4 animate-spin" /> Timer: {Math.floor(quizTimer / 60)}m {quizTimer % 60}s
-                      </span>
-                    </div>
-
-                    {!quizSubmitted ? (
-                      <div className="space-y-4 pt-2">
-                        {assessmentQuestions.map((q: any, idx: number) => (
-                          <div key={q.id} className="p-4 border rounded-xl space-y-2.5">
-                            <p className="font-bold text-slate-800 dark:text-slate-200">{idx + 1}. {q.text}</p>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                              {q.options.map((opt: string) => (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  onClick={() => selectQuizAnswer(q.id, opt)}
-                                  className={`p-2.5 rounded-lg border text-left cursor-pointer transition-all text-xs ${
-                                    selectedQuizAnswers[q.id] === opt 
-                                      ? 'border-[#f87941] bg-[#f87941]/5 font-semibold text-slate-800 dark:text-slate-200' 
-                                      : 'border-slate-100 hover:bg-slate-50 dark:border-zinc-800'
-                                  }`}
-                                >
-                                  {opt}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                        <Button className="w-full bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9 mt-4" onClick={evaluateQuiz}>
-                          Submit Exam Paper
-                        </Button>
-                      </div>
-                    ) : (
-                      <div className="p-6 border rounded-xl space-y-3 text-center animate-fadeIn">
-                        <div className={`mx-auto w-16 h-16 rounded-full flex items-center justify-center ${
-                          quizScore >= (activeAssessment.pass_percentage || 70) ? 'bg-emerald-500/10 text-emerald-500' : 'bg-rose-500/10 text-rose-500'
-                        }`}>
-                          {quizScore >= (activeAssessment.pass_percentage || 70) ? <Check className="h-8 w-8" /> : <X className="h-8 w-8" />}
-                        </div>
-                        <h3 className="text-lg font-bold">Exam Result: {quizScore}%</h3>
-                        <p className="text-slate-400">Passing score constraint: {activeAssessment.pass_percentage || 70}%</p>
-                        <p className="text-slate-500 font-semibold">
-                          {quizScore >= (activeAssessment.pass_percentage || 70) 
-                            ? "Congratulations! Your digital certificate has been verified and registered directly into the database certifications table." 
-                            : "You did not achieve the required threshold. Please review course materials and retry."}
-                        </p>
-                        <Button variant="outline" className="mt-2 text-slate-600 border-slate-200 text-xs h-8" onClick={() => setQuizActive(false)}>
-                          Return to Exam Suite
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="text-center py-6 text-xs text-slate-400">
-                    {assessments.length > 0 ? (
-                      <p className="italic">Select an assessment paper from the dropdown above and click "Start Exam Paper" to begin the timed test.</p>
-                    ) : (
-                      <p className="italic">No active exam papers registered in database.</p>
-                    )}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Accreditations List from DB */}
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md">
-                  {isAdmin ? 'Logged Accreditations & Certifications' : 'My Logged Certifications & Accreditations'}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <div className="space-y-3 text-xs">
-                  {certificationsList.map(c => (
-                    <div key={c.id} className="p-4 border rounded-xl flex justify-between items-center hover:bg-slate-50 dark:hover:bg-zinc-900/30">
-                      <div>
-                        <p className="font-bold text-slate-800 dark:text-slate-200 text-sm">{c.name}</p>
-                        <p className="text-slate-500 mt-0.5">Issuing Body: <strong className="text-slate-700 dark:text-slate-300">{c.issuing_organization}</strong></p>
-                        <p className="text-slate-400 text-[10px] mt-0.5">Cred ID: {c.credential_id || 'N/A'} • Expiration: {c.expiry_date || 'Lifetime validity'}</p>
-                      </div>
-                      <div className="flex gap-2 items-center">
-                        <Badge className="bg-emerald-500/10 text-emerald-500 border-none uppercase font-bold tracking-wider">{c.verification_status}</Badge>
-                        <Button size="sm" variant="ghost" className="text-rose-500 h-8 w-8 p-0" onClick={() => deleteCertification(c.id, c.name)}>
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                  {certificationsList.length === 0 && <p className="text-slate-400 italic py-6 text-center">No certifications logged in database for this profile.</p>}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          ADMIN TAB 7: TRAINER REGISTRY
-      ========================================================================== */}
-      {isAdmin && activeTab === 'instructors' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fadeIn">
-          <div className="lg:col-span-1">
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md flex items-center gap-2"><Plus className="h-4.5 w-4.5 text-[#f87941]" /> Add Trainer Profile</CardTitle>
-                <CardDescription>Register qualifications, contractor hourly rates, and availability.</CardDescription>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <form onSubmit={addInstructor} className="space-y-3 text-xs">
-                  <div>
-                    <Label htmlFor="inst-name">Instructor Name</Label>
-                    <Input id="inst-name" placeholder="e.g. Dr. Emily Thorne" value={instName} onChange={e => setInstName(e.target.value)} required className="h-9 mt-1 text-xs" />
-                  </div>
-                  <div>
-                    <Label htmlFor="inst-quals">Qualifications & Certs</Label>
-                    <Input id="inst-quals" placeholder="e.g. AWS Authorized Trainer" value={instQuals} onChange={e => setInstQuals(e.target.value)} className="h-9 mt-1 text-xs" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <Label htmlFor="inst-rate">Hourly Rate ($)</Label>
-                      <Input id="inst-rate" type="number" placeholder="50" value={instRate} onChange={e => setInstRate(e.target.value)} className="h-9 mt-1 text-xs" />
-                    </div>
-                    <div>
-                      <Label htmlFor="inst-avail">Availability</Label>
-                      <select id="inst-avail" className="w-full border rounded-lg p-2 mt-1 bg-transparent text-xs border-input h-9 outline-none" value={instAvailability} onChange={e => setInstAvailability(e.target.value)}>
-                        <option value="Available">Available</option>
-                        <option value="Out of office">Out of office</option>
-                        <option value="Fully booked">Fully booked</option>
-                      </select>
-                    </div>
-                  </div>
-                  <Button type="submit" disabled={submitting} className="w-full bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9">
-                    {submitting ? 'Registering...' : 'Register Trainer Profile'}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </div>
-
-          <div className="lg:col-span-2 space-y-4">
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md">Instructors & Mentors Directory</CardTitle>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  {instructors.map(i => (
-                    <div key={i.id} className="p-4 border rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-900/30 flex justify-between items-start">
-                      <div>
-                        <p className="font-bold text-slate-800 dark:text-slate-200 text-sm">{i.name}</p>
-                        <p className="text-slate-500 mt-1">{i.qualifications || 'No qualifications documented.'}</p>
-                        <div className="flex gap-3 mt-3 text-[10px] text-slate-400">
-                          <span>Rating: {i.rating} / 5</span>
-                          <span>Hourly: ${i.hourly_rate}/hr</span>
-                        </div>
-                      </div>
-                      <Badge className={`capitalize font-bold border-none ${i.availability === 'Available' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-red-500/10 text-red-500'}`}>{i.availability}</Badge>
-                    </div>
-                  ))}
-                  {instructors.length === 0 && <p className="col-span-full text-slate-400 italic py-6 text-center">No trainers logged in the workspace registry.</p>}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          ADMIN TAB 8: FORENSIC AUDIT LOGS & ATTENDANCE
-      ========================================================================== */}
-      {isAdmin && activeTab === 'audits' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fadeIn">
-          {/* Live Session Attendance Records */}
-          <div className="lg:col-span-1 space-y-6">
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md flex items-center gap-2">
-                  <CheckCircle2 className="h-4.5 w-4.5 text-[#f87941]" /> Live Session Attendance Ledger
-                </CardTitle>
-                <CardDescription>Verified attendance check-ins recorded in database for sessions.</CardDescription>
-              </CardHeader>
-              <CardContent className="pt-4 space-y-3 text-xs">
-                {attendanceList.map(att => (
-                  <div key={att.id} className="p-3 border rounded-xl space-y-1 hover:bg-slate-50 dark:hover:bg-zinc-900/30">
-                    <div className="flex justify-between items-center">
-                      <span className="font-bold text-slate-800 dark:text-slate-200">Date: {att.date}</span>
-                      <Badge className="bg-emerald-500/10 text-emerald-600 border-none font-bold uppercase text-[10px]">
-                        {att.status}
-                      </Badge>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Method: <strong className="text-slate-700 dark:text-slate-300 capitalize">{att.verification_method?.replace(/_/g, ' ') || 'Digital Check-in'}</strong>
-                    </p>
-                    {att.checkin_gps_lat && (
-                      <p className="text-[10px] text-slate-400 font-mono">
-                        GPS: Lat {att.checkin_gps_lat}, Lng {att.checkin_gps_long}
-                      </p>
-                    )}
-                  </div>
-                ))}
-                {attendanceList.length === 0 && (
-                  <p className="text-slate-400 italic py-6 text-center">No attendance check-ins recorded yet.</p>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Immutable Forensic Audit Logs */}
-          <div className="lg:col-span-2 space-y-4">
-            <Card className="border-slate-100 dark:border-zinc-800/80 shadow-lg">
-              <CardHeader className="bg-slate-50/50 dark:bg-zinc-900/20 border-b">
-                <CardTitle className="text-md">Immutable Compliance Forensic Audit Trail</CardTitle>
-                <CardDescription>Live security and operational event logs from database audit trail.</CardDescription>
-              </CardHeader>
-              <CardContent className="pt-4">
-                <div className="space-y-3 text-xs font-mono">
-                  {auditLogs.map(log => (
-                    <div key={log.id} className="p-3 border rounded-xl hover:bg-slate-50 dark:hover:bg-zinc-900/30 space-y-1 border-slate-100 dark:border-zinc-800">
-                      <div className="flex justify-between items-center">
-                        <span className="font-bold text-[#f87941]">{log.action}</span>
-                        <span className="text-[10px] text-slate-400">{new Date(log.created_at).toLocaleString()}</span>
-                      </div>
-                      <p className="text-[10px] text-slate-500">Performed by: {log.performed_by}</p>
-                      <pre className="text-[9px] bg-slate-50 dark:bg-zinc-900 p-2 rounded border mt-1 overflow-x-auto text-slate-600 dark:text-slate-400">{JSON.stringify(log.details, null, 2)}</pre>
-                    </div>
-                  ))}
-                  {auditLogs.length === 0 && <p className="text-slate-400 italic py-6 text-center">Forensic compliance audits registry is currently empty.</p>}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

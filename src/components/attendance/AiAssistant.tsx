@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
 import { Sparkles, Send, Loader2, Bot, User } from 'lucide-react';
+import { getStoredSessionToken } from '@/lib/client-session';
 
 interface Message {
   sender: 'ai' | 'user';
@@ -45,9 +46,14 @@ export default function AiAssistant({ employeeId }: AiAssistantProps) {
     setLoading(true);
 
     try {
+      const token = getStoredSessionToken();
       const response = await fetch('/api/attendance/ai-assistant', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: 'include',
         body: JSON.stringify({ query: userMessage, employeeId }),
       });
 
@@ -62,7 +68,8 @@ export default function AiAssistant({ employeeId }: AiAssistantProps) {
           }
         ]);
       } else {
-        toast.error('AI assistant is offline or encountered an error.');
+        const errBody = await response.json().catch(() => null);
+        toast.error(errBody?.message || 'AI assistant is offline or encountered an error.');
       }
     } catch (err) {
       toast.error('Failed to connect to AI engine');

@@ -324,6 +324,19 @@ export const POST = withApiHandler(async (request, context) => {
   }
 
   const numAmount = parseFloat(amount) || 0;
+  if (numAmount <= 0) {
+    throw new BadRequestError('Claim amount must be greater than zero');
+  }
+  const parsedExpenseDate = new Date(expenseDate);
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  if (Number.isNaN(parsedExpenseDate.getTime()) || parsedExpenseDate > endOfToday) {
+    throw new BadRequestError('Expense date cannot be in the future');
+  }
+
+  const effectiveBillable = canApprove ? !!isBillable : false;
+  const effectiveTaxAmount = canApprove ? (parseFloat(taxAmount) || 0) : 0;
+  const effectiveGstin = canApprove ? gstinVatNumber.trim() : '';
   const isHighRisk = numAmount > 50000;
   const claimCode = `CLM-${Math.floor(Math.random() * 90000 + 10000)}`;
 
@@ -336,13 +349,13 @@ export const POST = withApiHandler(async (request, context) => {
     expense_date: expenseDate,
     amount: numAmount,
     currency: currency || 'INR',
-    tax_amount: parseFloat(taxAmount) || 0,
-    gstin_vat_number: gstinVatNumber.trim(),
-    project_name: projectName.trim(),
-    is_billable: !!isBillable,
-    merchant_name: merchantName.trim() || 'Scanned Merchant',
+    tax_amount: effectiveTaxAmount,
+    gstin_vat_number: effectiveGstin,
+    project_name: (projectName || 'General / Non-Project').trim(),
+    is_billable: effectiveBillable,
+    merchant_name: merchantName.trim() || 'Merchant',
     receipt_url: receiptUrl,
-    ocr_scanned: true,
+    ocr_scanned: false,
     is_duplicate_flagged: false,
     fraud_risk_score: isHighRisk ? 'High' : 'Low',
     budget_approved: true,
@@ -353,6 +366,37 @@ export const POST = withApiHandler(async (request, context) => {
   if (error) {
     console.error('Reimbursement claim insert error:', error);
     throw error;
+  }
+
+  // Notify admins/managers/finance of new reimbursement claim
+  try {
+    const { data: approvers } = await supabase
+      .from('users')
+      .select('id, role')
+      .eq('tenant_id', tenantId);
+    const approverIds = (approvers || [])
+      .filter((u: any) =>
+        ['admin', 'super_admin', 'superadmin', 'hr_manager', 'project_manager', 'manager', 'accountant', 'finance', 'ceo', 'cto', 'owner', 'business_owner'].includes(
+          String(u.role || '').toLowerCase()
+        ) && String(u.id) !== String(targetUserUuid)
+      )
+      .map((u: any) => u.id)
+      .slice(0, 10);
+
+    if (approverIds.length > 0) {
+      await supabase.from('notifications').insert(
+        approverIds.map((uid: string) => ({
+          tenant_id: tenantId,
+          user_id: uid,
+          title: `New Expense Claim: ${claimCode}`,
+          message: `${title.trim()} (₹${numAmount.toLocaleString('en-IN')}) submitted for approval.`,
+          type: 'info',
+          link: '/dashboard/reimbursements?tab=approvals',
+        }))
+      );
+    }
+  } catch {
+    // non-fatal notification
   }
 
   return NextResponse.json({
@@ -410,5 +454,89 @@ export const DELETE = withApiHandler(async (request, context) => {
   return NextResponse.json({
     success: true,
     message: 'Expense claim deleted successfully'
+  });
+}, { requireAuth: true });
+
+// PUT handler: Edit & Resubmit a Submitted/Rejected claim (Employee) or adjust Finance fields (Admin)
+export const PUT = withApiHandler(async (request, context) => {
+  const payload = await request.json();
+  const { id, category, title, expenseDate, amount, projectName, merchantName, receiptUrl, notes, taxAmount, gstinVatNumber, isBillable } = payload;
+
+  if (!id) throw new BadRequestError('Claim id is required');
+
+  const user = context.auth!.user;
+  const tenantId = user.tenantId;
+  if (!tenantId) throw new BadRequestError('Tenant ID missing');
+
+  const normalizedRole = normalizeAppRole(user.role);
+  const rawRole = (user.rawRole || user.role || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+  const canApprove =
+    normalizedRole === 'SuperAdmin' ||
+    normalizedRole === 'Admin' ||
+    normalizedRole === 'Manager' ||
+    ['superadmin', 'super_admin', 'admin', 'hr_manager', 'hr_executive', 'owner', 'tenant_owner', 'accountant', 'finance', 'manager', 'project_manager'].includes(rawRole);
+
+  const supabase = getAdminRouteSupabase();
+  const selfUuid = await resolveActorUuid(context, supabase);
+
+  const { data: existing, error: fetchErr } = await supabase
+    .from('reimbursement_claims')
+    .select('*')
+    .eq('id', id)
+    .eq('tenant_id', tenantId)
+    .single();
+
+  if (fetchErr || !existing) throw new NotFoundError('Reimbursement claim not found');
+
+  if (!canApprove) {
+    if (String(existing.user_id) !== String(selfUuid)) {
+      throw new BadRequestError('You can only edit your own reimbursement claims');
+    }
+    if (!['Submitted', 'Rejected'].includes(existing.status)) {
+      throw new BadRequestError('Approved or Paid claims cannot be edited');
+    }
+  }
+
+  const numAmount = amount !== undefined ? parseFloat(amount) : Number(existing.amount);
+  if (!Number.isFinite(numAmount) || numAmount <= 0) {
+    throw new BadRequestError('Claim amount must be greater than zero');
+  }
+
+  const updates: Record<string, any> = {
+    ...(category !== undefined ? { category } : {}),
+    ...(title !== undefined ? { title: String(title).trim() } : {}),
+    ...(expenseDate !== undefined ? { expense_date: expenseDate } : {}),
+    amount: numAmount,
+    ...(projectName !== undefined ? { project_name: String(projectName).trim() || 'General / Non-Project' } : {}),
+    ...(merchantName !== undefined ? { merchant_name: String(merchantName).trim() || 'Merchant' } : {}),
+    ...(receiptUrl !== undefined ? { receipt_url: receiptUrl } : {}),
+    ...(notes !== undefined ? { notes: String(notes).trim() } : {}),
+    fraud_risk_score: numAmount > 50000 ? 'High' : 'Low',
+  };
+
+  if (canApprove) {
+    if (taxAmount !== undefined) updates.tax_amount = parseFloat(taxAmount) || 0;
+    if (gstinVatNumber !== undefined) updates.gstin_vat_number = String(gstinVatNumber).trim();
+    if (isBillable !== undefined) updates.is_billable = Boolean(isBillable);
+  } else if (existing.status === 'Rejected') {
+    // Resubmitting a rejected claim resets it to Submitted for fresh review
+    updates.status = 'Submitted';
+    updates.approver_id = null;
+  }
+
+  const { data: updated, error: updateErr } = await supabase
+    .from('reimbursement_claims')
+    .update(updates)
+    .eq('id', id)
+    .eq('tenant_id', tenantId)
+    .select()
+    .single();
+
+  if (updateErr) throw updateErr;
+
+  return NextResponse.json({
+    success: true,
+    data: updated,
+    message: existing.status === 'Rejected' ? 'Claim updated and resubmitted for approval!' : 'Claim updated successfully!',
   });
 }, { requireAuth: true });

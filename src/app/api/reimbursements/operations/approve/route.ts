@@ -9,7 +9,7 @@ export const POST = withApiHandler(async (request, context) => {
   const {
     claimIds = [],
     action = 'approve', // 'approve', 'settle_batch', 'reject', 'sync_payroll'
-    comments = ''
+    comments = '',
   } = payload;
 
   const user = context.auth!.user;
@@ -37,71 +37,195 @@ export const POST = withApiHandler(async (request, context) => {
     throw new BadRequestError('Claim IDs list is required');
   }
 
-  // Handle 1-Click Batch Settlement
+  const { data: targetClaims, error: fetchErr } = await supabase
+    .from('reimbursement_claims')
+    .select('id, user_id, claim_code, title, amount, status, notes')
+    .in('id', claimIds)
+    .eq('tenant_id', tenantId);
+
+  if (fetchErr) throw fetchErr;
+  const claims = targetClaims || [];
+  if (claims.length === 0) {
+    throw new BadRequestError('No matching reimbursement claims found');
+  }
+
+  // Handle 1-Click Batch Settlement (only Approved claims can be marked Paid)
   if (action === 'settle_batch') {
+    const eligible = claims.filter((c: any) => c.status === 'Approved');
+    if (eligible.length === 0) {
+      throw new BadRequestError('Only Approved claims can be settled and marked as Paid.');
+    }
+    const eligibleIds = eligible.map((c: any) => c.id);
     const batchCode = `BATCH-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(Math.random() * 900 + 100)}`;
 
-    try {
-      await supabase.from('reimbursement_claims')
-        .update({
-          status: 'Paid',
-          approver_id: actorUuid
-        })
-        .in('id', claimIds)
-        .eq('tenant_id', tenantId);
+    const { error: settleErr } = await supabase
+      .from('reimbursement_claims')
+      .update({
+        status: 'Paid',
+        approver_id: actorUuid,
+      })
+      .in('id', eligibleIds)
+      .eq('tenant_id', tenantId);
 
+    if (settleErr) throw settleErr;
+
+    try {
       await supabase.from('reimbursement_batches').insert({
         tenant_id: tenantId,
         batch_code: batchCode,
-        total_claims_count: claimIds.length,
-        settled_by: actorUuid
+        total_claims_count: eligibleIds.length,
+        settled_by: actorUuid,
       });
-    } catch (err) {
-      console.warn('Batch settlement error:', err);
+    } catch {
+      // optional batch table
+    }
+
+    try {
+      await supabase.from('notifications').insert(
+        eligible.map((c: any) => ({
+          tenant_id: tenantId,
+          user_id: c.user_id,
+          title: `Reimbursement Paid: ${c.claim_code}`,
+          message: `Your claim "${c.title}" (₹${Number(c.amount || 0).toLocaleString('en-IN')}) has been settled in ${batchCode}.`,
+          type: 'success',
+          link: '/dashboard/reimbursements',
+        }))
+      );
+    } catch {
+      // non-fatal
     }
 
     return NextResponse.json({
       success: true,
       batchCode,
-      settledCount: claimIds.length,
-      message: `Finance Batch Settlement ${batchCode} executed! ${claimIds.length} claims marked as Paid & Settled.`,
-      timestamp: new Date().toISOString()
+      settledCount: eligibleIds.length,
+      message: `Batch Settlement ${batchCode} executed! ${eligibleIds.length} approved claim(s) marked as Paid.`,
+      timestamp: new Date().toISOString(),
     });
   }
 
-  // Handle Payroll Sync
+  // Handle Payroll Sync: add approved claim amounts into current month's draft/generated payroll bonuses
   if (action === 'sync_payroll') {
+    const eligible = claims.filter((c: any) => c.status === 'Approved');
+    if (eligible.length === 0) {
+      throw new BadRequestError('Select at least one Approved claim to sync to Payroll.');
+    }
+
+    const now = new Date();
+    const monthName = now.toLocaleString('en-US', { month: 'long' });
+    const yearNum = now.getFullYear();
+    let syncedCount = 0;
+
+    for (const c of eligible) {
+      const { data: emp } = await supabase
+        .from('employees')
+        .select('id')
+        .eq('user_id', c.user_id)
+        .eq('tenant_id', tenantId)
+        .maybeSingle();
+
+      if (emp?.id) {
+        const { data: payRow } = await supabase
+          .from('payroll')
+          .select('id, bonuses, net_salary, status')
+          .eq('employee_id', emp.id)
+          .eq('tenant_id', tenantId)
+          .eq('month', monthName)
+          .eq('year', yearNum)
+          .maybeSingle();
+
+        if (payRow && String(payRow.status).toLowerCase() !== 'paid') {
+          const added = Number(c.amount || 0);
+          const nextBonuses = Number(payRow.bonuses || 0) + added;
+          const nextNet = Number(payRow.net_salary || 0) + added;
+          await supabase
+            .from('payroll')
+            .update({ bonuses: nextBonuses, net_salary: nextNet })
+            .eq('id', payRow.id)
+            .eq('tenant_id', tenantId);
+        }
+      }
+
+      await supabase
+        .from('reimbursement_claims')
+        .update({
+          status: 'Paid',
+          approver_id: actorUuid,
+          notes: c.notes ? `${c.notes} | Synced to ${monthName} ${yearNum} Payroll` : `Synced to ${monthName} ${yearNum} Payroll`,
+        })
+        .eq('id', c.id)
+        .eq('tenant_id', tenantId);
+
+      syncedCount++;
+    }
+
     return NextResponse.json({
       success: true,
-      syncedCount: claimIds.length,
-      message: `${claimIds.length} approved claims synced into current monthly salary payout ledger!`,
-      timestamp: new Date().toISOString()
+      syncedCount,
+      message: `${syncedCount} approved claim(s) synced to ${monthName} ${yearNum} payroll & marked Paid.`,
+      timestamp: new Date().toISOString(),
     });
   }
 
   // Standard Approve / Reject
+  const trimmedReason = String(comments || '').trim();
+  if (action === 'reject' && !trimmedReason) {
+    throw new BadRequestError('Rejection reason is required when rejecting a claim');
+  }
+
+  // Block self-approval / self-rejection
+  const selfOwned = claims.some((c: any) => actorUuid && String(c.user_id) === String(actorUuid));
+  if (selfOwned) {
+    throw new ForbiddenError('Employees and managers cannot approve or reject their own expense claims.');
+  }
+
   const newStatus = action === 'approve' ? 'Approved' : 'Rejected';
 
-  try {
-    await supabase.from('reimbursement_claims')
+  for (const c of claims) {
+    const updatedNotes =
+      action === 'reject'
+        ? `[Rejected: ${trimmedReason}]${c.notes ? ` — ${c.notes}` : ''}`
+        : trimmedReason
+          ? `${c.notes ? `${c.notes} | ` : ''}[Approved: ${trimmedReason}]`
+          : c.notes;
+
+    const { error: updErr } = await supabase
+      .from('reimbursement_claims')
       .update({
         status: newStatus,
         approver_id: actorUuid,
-        notes: comments ? comments : null
+        notes: updatedNotes || null,
       })
-      .in('id', claimIds)
+      .eq('id', c.id)
       .eq('tenant_id', tenantId);
-  } catch (err) {
-    console.warn('Claim approve DB error:', err);
+
+    if (updErr) throw updErr;
+  }
+
+  // Notify employees
+  try {
+    await supabase.from('notifications').insert(
+      claims.map((c: any) => ({
+        tenant_id: tenantId,
+        user_id: c.user_id,
+        title: `Expense Claim ${newStatus}: ${c.claim_code}`,
+        message:
+          action === 'approve'
+            ? `Your claim "${c.title}" (₹${Number(c.amount || 0).toLocaleString('en-IN')}) was approved.`
+            : `Your claim "${c.title}" was rejected: ${trimmedReason}. You can edit and resubmit it.`,
+        type: action === 'approve' ? 'success' : 'warning',
+        link: '/dashboard/reimbursements',
+      }))
+    );
+  } catch {
+    // non-fatal
   }
 
   return NextResponse.json({
     success: true,
-    processedCount: claimIds.length,
     status: newStatus,
-    message: claimIds.length > 1
-      ? `Bulk ${action} executed for ${claimIds.length} claims!`
-      : `Reimbursement claim ${action}d successfully!`,
-    timestamp: new Date().toISOString()
+    updatedCount: claims.length,
+    message: `${claims.length} claim(s) marked as ${newStatus}.`,
+    timestamp: new Date().toISOString(),
   });
 }, { requireAuth: true });

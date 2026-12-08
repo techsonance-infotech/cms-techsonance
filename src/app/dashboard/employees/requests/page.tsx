@@ -116,16 +116,19 @@ export default function EmployeeRequestCenterPage() {
         if (data.canApprove !== undefined) setCanApprove(data.canApprove);
         if (data.userRole) setUserRole(data.userRole);
         if (data.catalog) setCatalog(data.catalog);
-        if (data.currentUserId) {
-          setCurrentUserId(data.currentUserId);
-          setSelectedUserId(prev => prev || data.currentUserId);
+        const resolvedCurrentId = data.currentUserId || '';
+        if (resolvedCurrentId) {
+          setCurrentUserId(resolvedCurrentId);
         }
         if (data.employeeRoster) {
           setRoster(data.employeeRoster);
-          if (!selectedUserId && data.employeeRoster.length > 0) {
-            setSelectedUserId(data.employeeRoster[0].id);
-          }
         }
+        setSelectedUserId(prev => {
+          if (prev && (!data.canApprove ? prev === resolvedCurrentId : true)) return prev;
+          if (resolvedCurrentId) return resolvedCurrentId;
+          if (data.employeeRoster?.length > 0) return data.employeeRoster[0].id;
+          return '';
+        });
         if (data.summaryStats) setSummaryStats(data.summaryStats);
         if (data.requests) setRequests(data.requests);
       }
@@ -145,7 +148,7 @@ export default function EmployeeRequestCenterPage() {
     e.preventDefault();
     setFormTouched({ subject: true, details: true });
 
-    const applicantId = selectedUserId || currentUserId;
+    const applicantId = !canApprove ? (currentUserId || selectedUserId) : (selectedUserId || currentUserId);
     if (!applicantId) {
       toast.error('Please select an applicant employee');
       return;
@@ -781,7 +784,7 @@ export default function EmployeeRequestCenterPage() {
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
                 Employee Target / Applicant <span className="text-rose-500">*</span>
               </label>
-              <Select value={selectedUserId || currentUserId} onValueChange={setSelectedUserId} disabled={!canApprove}>
+              <Select value={!canApprove ? (currentUserId || selectedUserId) : (selectedUserId || currentUserId)} onValueChange={setSelectedUserId} disabled={!canApprove}>
                 <SelectTrigger className="rounded-xl text-xs font-semibold h-10 w-full max-w-full border-slate-200 dark:border-zinc-800">
                   <SelectValue placeholder="Select Employee" />
                 </SelectTrigger>

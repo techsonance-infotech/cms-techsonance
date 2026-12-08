@@ -23,7 +23,8 @@ export type CoreRole =
 export type AdvancedRole =
   | 'devops_engineer' // Deployment, CI/CD, servers
   | 'business_analyst' // Requirement gathering and analysis
-  | 'finance_admin'; // Invoices, billing, payments
+  | 'finance_admin' // Invoices, billing, payments
+  | 'security'; // Dedicated Gate Security operations
 
 /**
  * All possible roles in the system
@@ -74,6 +75,8 @@ export interface ModulePermissions {
   leaves: CRUDPermission;
   tickets: CRUDPermission;
   reimbursements: CRUDPermission;
+  visitors?: CRUDPermission;
+  gateSecurity?: CRUDPermission;
 }
 
 /**

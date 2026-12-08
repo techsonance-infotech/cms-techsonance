@@ -93,6 +93,9 @@ function ReimbursementsContent() {
   const [submitting, setSubmitting] = useState(false);
   const [batchSettling, setBatchSettling] = useState(false);
   const [payrollSyncing, setPayrollSyncing] = useState(false);
+  const [editingClaimId, setEditingClaimId] = useState<string | null>(null);
+  const [rejectModal, setRejectModal] = useState<{ claimId: string; title: string } | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   // RBAC & Role State
   const [canApprove, setCanApprove] = useState(false);
@@ -354,18 +357,19 @@ function ReimbursementsContent() {
       };
 
       const res = await fetch('/api/reimbursements/operations', {
-        method: 'POST',
+        method: editingClaimId ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { 'Authorization': `Bearer ${token}` } : {})
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(editingClaimId ? { id: editingClaimId, ...payload } : payload)
       });
 
       const resData = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(resData.error || 'Failed to submit claim');
+      if (!res.ok) throw new Error(resData?.error?.message || resData.error || 'Failed to submit claim');
 
-      toast.success(resData.message || 'Expense claim submitted successfully!');
+      toast.success(resData.message || (editingClaimId ? 'Claim updated and resubmitted!' : 'Expense claim submitted successfully!'));
+      setEditingClaimId(null);
       setSearchQuery('');
       setCategoryFilter('all');
       setStatusFilter('all');
@@ -392,8 +396,8 @@ function ReimbursementsContent() {
     }
   };
 
-  // Single Claim Action (Approve / Reject)
-  const handleSingleAction = async (claimId: string, action: 'approve' | 'reject') => {
+  // Single Claim Action (Approve / Reject with mandatory reason)
+  const handleSingleAction = async (claimId: string, action: 'approve' | 'reject', comments = '') => {
     try {
       const token = localStorage.getItem('session_token');
       const res = await fetch('/api/reimbursements/operations/approve', {
@@ -402,17 +406,60 @@ function ReimbursementsContent() {
           'Content-Type': 'application/json',
           ...(token ? { 'Authorization': `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ claimIds: [claimId], action })
+        body: JSON.stringify({ claimIds: [claimId], action, comments })
       });
+      const resJson = await res.json().catch(() => ({}));
       if (res.ok) {
-        toast.success(`Claim ${action === 'approve' ? 'Approved' : 'Rejected'} successfully`);
+        toast.success(resJson.message || `Claim ${action === 'approve' ? 'Approved' : 'Rejected'} successfully`);
+        setRejectModal(null);
+        setRejectReason('');
         await loadReimbursementDataFromApi();
       } else {
-        toast.error('Failed to update claim status');
+        toast.error(resJson?.error?.message || resJson?.error || 'Failed to update claim status');
       }
     } catch {
       toast.error('Error updating claim');
     }
+  };
+
+  const handleMarkPaid = async (claimId: string) => {
+    try {
+      const token = localStorage.getItem('session_token');
+      const res = await fetch('/api/reimbursements/operations/approve', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ claimIds: [claimId], action: 'settle_batch' }),
+      });
+      const resJson = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast.success(resJson.message || 'Claim marked as Paid & Settled');
+        setViewingClaim(null);
+        await loadReimbursementDataFromApi();
+      } else {
+        toast.error(resJson?.error?.message || resJson?.error || 'Failed to mark claim as Paid');
+      }
+    } catch {
+      toast.error('Error settling claim');
+    }
+  };
+
+  const handleStartEditClaim = (c: ClaimRecord) => {
+    setEditingClaimId(c.id);
+    setCategory(c.category || 'Travel');
+    setProjectName(c.projectName || 'General / Non-Project');
+    setTitle(c.title || '');
+    setExpenseDate(c.expenseDate ? String(c.expenseDate).slice(0, 10) : new Date().toISOString().split('T')[0]);
+    setAmount(String(c.amount || ''));
+    setTaxAmount(String(c.taxAmount || '0'));
+    setMerchantName(c.merchantName || '');
+    setGstinVatNumber(c.gstinVatNumber || '');
+    setIsBillable(Boolean(c.isBillable));
+    setReceiptUrl(c.receiptUrl || '');
+    setNotes(c.notes || '');
+    setActiveTab('submit');
   };
 
   // Delete Claim
@@ -536,11 +583,19 @@ function ReimbursementsContent() {
               </div>
             </div>
 
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-3 text-center backdrop-blur-md">
-              <div className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Billable to Clients</div>
-              <div className="text-xl font-black text-emerald-400 mt-0.5">₹{summaryStats.totalBillableAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-              <div className="text-[10px] text-emerald-400/80 mt-0.5">Client Reimbursable</div>
-            </div>
+            {canApprove ? (
+              <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-3 text-center backdrop-blur-md">
+                <div className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Billable to Clients</div>
+                <div className="text-xl font-black text-emerald-400 mt-0.5">₹{summaryStats.totalBillableAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                <div className="text-[10px] text-emerald-400/80 mt-0.5">Client Reimbursable</div>
+              </div>
+            ) : (
+              <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-3 text-center backdrop-blur-md">
+                <div className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Rejected Claims</div>
+                <div className="text-xl font-black text-rose-400 mt-0.5">{claims.filter((c) => c.status === 'Rejected').length}</div>
+                <div className="text-[10px] text-rose-400/80 mt-0.5">Action Needed</div>
+              </div>
+            )}
 
             <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-3 text-center backdrop-blur-md">
               <div className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Approved & Paid</div>
@@ -554,11 +609,13 @@ function ReimbursementsContent() {
               <div className="text-[10px] text-amber-400/80 mt-0.5">{canApprove ? 'Approval Queue' : 'Awaiting Approval'}</div>
             </div>
 
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-3 text-center backdrop-blur-md">
-              <div className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">{canApprove ? 'ITC Tax Credit' : 'Eligible Tax (GST)'}</div>
-              <div className="text-xl font-black text-purple-400 mt-0.5">₹{summaryStats.totalTaxClaimed.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-              <div className="text-[10px] text-purple-400/80 mt-0.5">{canApprove ? 'GST Input Credit' : 'Claimed Tax'}</div>
-            </div>
+            {canApprove && (
+              <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-3 text-center backdrop-blur-md">
+                <div className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">ITC Tax Credit</div>
+                <div className="text-xl font-black text-purple-400 mt-0.5">₹{summaryStats.totalTaxClaimed.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                <div className="text-[10px] text-purple-400/80 mt-0.5">GST Input Credit</div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -817,13 +874,37 @@ function ReimbursementsContent() {
                                   <Button 
                                     size="xs" 
                                     variant="ghost" 
-                                    onClick={() => handleSingleAction(c.id, 'reject')} 
+                                    onClick={() => {
+                                      setRejectReason('');
+                                      setRejectModal({ claimId: c.id, title: c.title });
+                                    }} 
                                     className="h-7 w-7 p-0 text-amber-600 hover:bg-amber-500/10" 
                                     title="Reject Claim"
                                   >
                                     <XCircle className="h-3.5 w-3.5" />
                                   </Button>
                                 </>
+                              )}
+                              {canApprove && c.status === 'Approved' && (
+                                <Button
+                                  size="xs"
+                                  onClick={() => handleMarkPaid(c.id)}
+                                  className="h-7 px-2.5 text-[10px] font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  title="Mark as Paid & Settled"
+                                >
+                                  Mark Paid
+                                </Button>
+                              )}
+                              {!canApprove && (c.status === 'Rejected' || c.status === 'Submitted') && (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  onClick={() => handleStartEditClaim(c)}
+                                  className="h-7 px-2 text-[10px] font-bold rounded-lg"
+                                  title={c.status === 'Rejected' ? 'Edit & Resubmit Claim' : 'Edit Claim'}
+                                >
+                                  {c.status === 'Rejected' ? 'Edit & Resubmit' : 'Edit'}
+                                </Button>
                               )}
                               {(canApprove || c.status === 'Submitted') && (
                                 <Button 
@@ -932,6 +1013,7 @@ function ReimbursementsContent() {
                           <SelectValue placeholder="Select Target Project" />
                         </SelectTrigger>
                         <SelectContent className="rounded-xl">
+                          <SelectItem value="General / Non-Project">General / Non-Project</SelectItem>
                           {projects.map(p => (
                             <SelectItem key={p} value={p}>{p}</SelectItem>
                           ))}
@@ -939,15 +1021,17 @@ function ReimbursementsContent() {
                       </Select>
                     </div>
 
-                    <div className="space-y-1.5 flex flex-col justify-center">
-                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Billable to Client?</label>
-                      <div className="flex items-center gap-3 mt-1">
-                        <Switch checked={isBillable} onCheckedChange={setIsBillable} />
-                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          {isBillable ? 'Yes — Invoice Reimbursable' : 'No — Internal Company Overhead'}
-                        </span>
+                    {canApprove && (
+                      <div className="space-y-1.5 flex flex-col justify-center">
+                        <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Billable to Client?</label>
+                        <div className="flex items-center gap-3 mt-1">
+                          <Switch checked={isBillable} onCheckedChange={setIsBillable} />
+                          <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                            {isBillable ? 'Yes — Invoice Reimbursable' : 'No — Internal Company Overhead'}
+                          </span>
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
 
                   {/* Title & Date */}
@@ -987,17 +1071,19 @@ function ReimbursementsContent() {
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-cyan-600">GST / VAT Tax Amount (₹)</label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        placeholder="0.00"
-                        value={taxAmount}
-                        onChange={e => setTaxAmount(e.target.value)}
-                        className="rounded-xl text-xs font-mono font-bold h-9 border-cyan-500/30"
-                      />
-                    </div>
+                    {canApprove && (
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-cyan-600">GST / VAT Tax Amount (₹)</label>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          placeholder="0.00"
+                          value={taxAmount}
+                          onChange={e => setTaxAmount(e.target.value)}
+                          className="rounded-xl text-xs font-mono font-bold h-9 border-cyan-500/30"
+                        />
+                      </div>
+                    )}
 
                     <div className="space-y-1">
                       <label className="text-[11px] font-bold text-purple-600">Merchant / Supplier</label>
@@ -1010,15 +1096,17 @@ function ReimbursementsContent() {
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Supplier GSTIN / Tax ID (Optional for ITC Credit)</label>
-                    <Input
-                      placeholder="e.g. 29AABCT1332L1Z5"
-                      value={gstinVatNumber}
-                      onChange={e => setGstinVatNumber(e.target.value)}
-                      className="rounded-xl text-xs font-mono font-semibold h-10 border-slate-200 dark:border-zinc-800"
-                    />
-                  </div>
+                  {canApprove && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Supplier GSTIN / Tax ID (Optional for ITC Credit)</label>
+                      <Input
+                        placeholder="e.g. 29AABCT1332L1Z5"
+                        value={gstinVatNumber}
+                        onChange={e => setGstinVatNumber(e.target.value)}
+                        className="rounded-xl text-xs font-mono font-semibold h-10 border-slate-200 dark:border-zinc-800"
+                      />
+                    </div>
+                  )}
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Notes / Business Justification</label>
@@ -1052,7 +1140,7 @@ function ReimbursementsContent() {
               <Card className="rounded-3xl border-slate-200 dark:border-zinc-800 shadow-md">
                 <CardHeader className="pb-3 border-b">
                   <CardTitle className="text-base font-black flex items-center gap-2">
-                    <Upload className="h-4.5 w-4.5 text-[#f87941]" /> Receipt Document & AI OCR Extractor
+                    <Upload className="h-4.5 w-4.5 text-[#f87941]" /> Receipt Document Upload
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="pt-4 space-y-4">
@@ -1164,10 +1252,12 @@ function ReimbursementsContent() {
                       <span className="text-slate-400">Currency:</span>
                       <span className="font-mono font-black text-slate-700 dark:text-slate-300">INR (₹)</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">ITC Tax Compliance:</span>
-                      <span className="font-mono font-black text-purple-500">100% Eligible</span>
-                    </div>
+                    {canApprove && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">ITC Tax Compliance:</span>
+                        <span className="font-mono font-black text-purple-500">100% Eligible</span>
+                      </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>
@@ -1397,12 +1487,12 @@ function ReimbursementsContent() {
 
       </Tabs>
 
-      {/* Claim Details & Approval Lifecycle Status Modal */}
+      {/* Claim Details & Approval Lifecycle Status Modal (Side-by-Side) */}
       <Dialog open={!!viewingClaim} onOpenChange={(open) => !open && setViewingClaim(null)}>
-        <DialogContent className="sm:max-w-[620px] rounded-3xl p-6">
+        <DialogContent className="sm:max-w-[900px] rounded-3xl p-6">
           {viewingClaim && (
-            <div className="space-y-6">
-              <DialogHeader className="space-y-1">
+            <div className="space-y-4">
+              <DialogHeader className="space-y-1 pr-6">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Badge variant="outline" className="font-mono text-xs px-2.5 py-0.5 border-[#f87941]/40 text-[#f87941] bg-[#f87941]/5">
@@ -1434,90 +1524,134 @@ function ReimbursementsContent() {
                 </DialogDescription>
               </DialogHeader>
 
-              {/* Status Timeline / Workflow Tracker */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-900 border space-y-3">
-                <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                  Reimbursement Approval Lifecycle
-                </div>
-                <div className="grid grid-cols-4 gap-2 text-center">
-                  <div className={`p-2 rounded-xl text-[11px] font-bold ${
-                    viewingClaim.status ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/30' : 'bg-slate-200 text-slate-400'
-                  }`}>
-                    1. Submitted
-                  </div>
-                  <div className={`p-2 rounded-xl text-[11px] font-bold ${
-                    viewingClaim.status === 'Under_Review' || viewingClaim.status === 'Approved' || viewingClaim.status === 'Paid'
-                      ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/30'
-                      : (viewingClaim.status === 'Rejected' ? 'bg-rose-500/10 text-rose-600 border border-rose-500/30' : 'bg-slate-100 dark:bg-zinc-800 text-slate-400')
-                  }`}>
-                    2. Under Review
-                  </div>
-                  <div className={`p-2 rounded-xl text-[11px] font-bold ${
-                    viewingClaim.status === 'Approved' || viewingClaim.status === 'Paid'
-                      ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/30'
-                      : (viewingClaim.status === 'Rejected' ? 'bg-slate-100 text-slate-300' : 'bg-slate-100 dark:bg-zinc-800 text-slate-400')
-                  }`}>
-                    3. Approved
-                  </div>
-                  <div className={`p-2 rounded-xl text-[11px] font-bold ${
-                    viewingClaim.status === 'Paid'
-                      ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/30'
-                      : 'bg-slate-100 dark:bg-zinc-800 text-slate-400'
-                  }`}>
-                    4. Paid / Settled
-                  </div>
-                </div>
-              </div>
-
-              {/* Financial Breakdown */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border">
-                  <div className="text-[10px] text-slate-400 uppercase font-bold">Total Claim</div>
-                  <div className="text-base font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
-                    ₹{viewingClaim.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </div>
-                </div>
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border">
-                  <div className="text-[10px] text-slate-400 uppercase font-bold">GST / Tax Amount</div>
-                  <div className="text-base font-black text-purple-600 dark:text-purple-400 mt-0.5">
-                    ₹{viewingClaim.taxAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </div>
-                </div>
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border col-span-2 sm:col-span-1">
-                  <div className="text-[10px] text-slate-400 uppercase font-bold">Merchant / Vendor</div>
-                  <div className="text-sm font-bold text-slate-800 dark:text-slate-200 truncate mt-0.5">
-                    {viewingClaim.merchantName || 'Direct Vendor'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Justification & Receipt */}
-              <div className="space-y-3">
-                {viewingClaim.notes && (
-                  <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border text-xs">
-                    <span className="font-bold text-slate-500">Business Justification:</span>
-                    <p className="mt-1 text-slate-700 dark:text-slate-300 font-medium">{viewingClaim.notes}</p>
-                  </div>
-                )}
-                {viewingClaim.receiptUrl ? (
-                  <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border space-y-2">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-400">
-                      <span className="flex items-center gap-1.5"><FileText className="h-3.5 w-3.5 text-[#f87941]" /> Attached Receipt</span>
-                      <a href={viewingClaim.receiptUrl} target="_blank" rel="noopener noreferrer" className="text-[#f87941] hover:underline flex items-center gap-1 text-[11px]">
-                        Open Full Receipt <ChevronRight className="h-3 w-3" />
-                      </a>
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+                {/* Left Column: Lifecycle, Financials & Justification */}
+                <div className="md:col-span-7 space-y-4">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-900 border space-y-2.5">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                      Reimbursement Approval Lifecycle
                     </div>
-                    {viewingClaim.receiptUrl.startsWith('data:image/') || viewingClaim.receiptUrl.includes('.png') || viewingClaim.receiptUrl.includes('.jpg') || viewingClaim.receiptUrl.includes('.jpeg') ? (
-                      <img src={viewingClaim.receiptUrl} alt="Receipt preview" className="max-h-48 rounded-xl object-contain mx-auto border" />
-                    ) : (
-                      <div className="p-4 rounded-xl bg-slate-100 dark:bg-zinc-800 text-center text-xs text-slate-500 font-medium">
-                        Receipt document is attached. Click &quot;Open Full Receipt&quot; to view.
+                    <div className="grid grid-cols-4 gap-1.5 text-center">
+                      <div className={`p-2 rounded-xl text-[11px] font-bold ${
+                        viewingClaim.status ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/30' : 'bg-slate-200 text-slate-400'
+                      }`}>
+                        1. Submitted
+                      </div>
+                      <div className={`p-2 rounded-xl text-[11px] font-bold ${
+                        viewingClaim.status === 'Under_Review' || viewingClaim.status === 'Approved' || viewingClaim.status === 'Paid'
+                          ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/30'
+                          : (viewingClaim.status === 'Rejected' ? 'bg-rose-500/10 text-rose-600 border border-rose-500/30' : 'bg-slate-100 dark:bg-zinc-800 text-slate-400')
+                      }`}>
+                        2. Under Review
+                      </div>
+                      <div className={`p-2 rounded-xl text-[11px] font-bold ${
+                        viewingClaim.status === 'Approved' || viewingClaim.status === 'Paid'
+                          ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/30'
+                          : (viewingClaim.status === 'Rejected' ? 'bg-slate-100 text-slate-300' : 'bg-slate-100 dark:bg-zinc-800 text-slate-400')
+                      }`}>
+                        3. Approved
+                      </div>
+                      <div className={`p-2 rounded-xl text-[11px] font-bold ${
+                        viewingClaim.status === 'Paid'
+                          ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/30'
+                          : 'bg-slate-100 dark:bg-zinc-800 text-slate-400'
+                      }`}>
+                        4. Paid / Settled
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={`grid grid-cols-2 ${canApprove ? 'sm:grid-cols-3' : ''} gap-3`}>
+                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border">
+                      <div className="text-[10px] text-slate-400 uppercase font-bold">Total Claim</div>
+                      <div className="text-base font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
+                        ₹{viewingClaim.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </div>
+                    </div>
+                    {canApprove && (
+                      <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border">
+                        <div className="text-[10px] text-slate-400 uppercase font-bold">GST / Tax Amount</div>
+                        <div className="text-base font-black text-purple-600 dark:text-purple-400 mt-0.5">
+                          ₹{viewingClaim.taxAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </div>
                       </div>
                     )}
+                    <div className={`p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border ${canApprove ? 'col-span-2 sm:col-span-1' : ''}`}>
+                      <div className="text-[10px] text-slate-400 uppercase font-bold">Merchant / Vendor</div>
+                      <div className="text-sm font-bold text-slate-800 dark:text-slate-200 truncate mt-0.5">
+                        {viewingClaim.merchantName || 'Direct Vendor'}
+                      </div>
+                    </div>
                   </div>
-                ) : (
-                  <div className="text-xs text-slate-400 italic">No receipt file was attached for this claim.</div>
-                )}
+
+                  {viewingClaim.notes && (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-900 border text-xs">
+                      <span className="font-bold text-slate-500">Business Justification / Notes:</span>
+                      <p className="mt-1 text-slate-700 dark:text-slate-300 font-medium">{viewingClaim.notes}</p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Column: Attached Receipt Preview */}
+                <div className="md:col-span-5">
+                  {viewingClaim.receiptUrl ? (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-900 border space-y-2.5 h-full flex flex-col justify-between">
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-400">
+                        <span className="flex items-center gap-1.5"><FileText className="h-3.5 w-3.5 text-[#f87941]" /> Attached Receipt</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              const url = viewingClaim.receiptUrl || '';
+                              if (url.startsWith('data:')) {
+                                const commaIdx = url.indexOf(',');
+                                const header = url.slice(0, commaIdx);
+                                const base64 = url.slice(commaIdx + 1);
+                                const mimeMatch = header.match(/data:([^;]+);/);
+                                const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+                                const binary = atob(base64);
+                                const bytes = new Uint8Array(binary.length);
+                                for (let i = 0; i < binary.length; i++) {
+                                  bytes[i] = binary.charCodeAt(i);
+                                }
+                                const blob = new Blob([bytes], { type: mime });
+                                const blobUrl = URL.createObjectURL(blob);
+                                const opened = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+                                if (!opened) {
+                                  const a = document.createElement('a');
+                                  a.href = blobUrl;
+                                  a.target = '_blank';
+                                  a.rel = 'noopener noreferrer';
+                                  a.click();
+                                }
+                                setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+                              } else {
+                                window.open(url, '_blank', 'noopener,noreferrer');
+                              }
+                            } catch (err) {
+                              console.error(err);
+                              toast.error('Unable to open receipt in new tab');
+                            }
+                          }}
+                          className="text-[#f87941] hover:underline flex items-center gap-1 text-[11px] cursor-pointer"
+                        >
+                          Open Full Receipt <ChevronRight className="h-3 w-3" />
+                        </button>
+                      </div>
+                      {viewingClaim.receiptUrl.startsWith('data:image/') || viewingClaim.receiptUrl.includes('.png') || viewingClaim.receiptUrl.includes('.jpg') || viewingClaim.receiptUrl.includes('.jpeg') ? (
+                        <img src={viewingClaim.receiptUrl} alt="Receipt preview" className="max-h-60 w-full rounded-xl object-contain mx-auto border bg-white" />
+                      ) : (
+                        <div className="p-6 rounded-xl bg-slate-100 dark:bg-zinc-800 text-center text-xs text-slate-500 font-medium">
+                          Receipt document is attached. Click &quot;Open Full Receipt&quot; to view.
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="p-6 rounded-2xl bg-slate-50 dark:bg-zinc-900 border text-center text-xs text-slate-400 italic">
+                      No receipt file was attached for this claim.
+                    </div>
+                  )}
+                </div>
               </div>
 
               <DialogFooter className="flex items-center justify-between">
@@ -1536,11 +1670,57 @@ function ReimbursementsContent() {
                     {canApprove ? 'Delete Claim' : 'Cancel & Delete Submission'}
                   </Button>
                 ) : <div />}
-                <Button variant="outline" size="sm" onClick={() => setViewingClaim(null)} className="rounded-xl text-xs font-bold">
-                  Close
-                </Button>
+                <div className="flex items-center gap-2">
+                  {canApprove && viewingClaim.status === 'Approved' && (
+                    <Button
+                      size="sm"
+                      onClick={() => handleMarkPaid(viewingClaim.id)}
+                      className="rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Mark as Paid
+                    </Button>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => setViewingClaim(null)} className="rounded-xl text-xs font-bold">
+                    Close
+                  </Button>
+                </div>
               </DialogFooter>
             </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* REJECT REASON MODAL */}
+      <Dialog open={Boolean(rejectModal)} onOpenChange={(o) => !o && setRejectModal(null)}>
+        <DialogContent>
+          {rejectModal && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Reject Expense Claim</DialogTitle>
+                <DialogDescription>
+                  Provide a clear rejection reason for &ldquo;{rejectModal.title}&rdquo; so the employee can edit and resubmit.
+                </DialogDescription>
+              </DialogHeader>
+              <Textarea
+                rows={3}
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="e.g. Receipt image is blurry, or amount exceeds per-diem policy..."
+              />
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setRejectModal(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  disabled={!rejectReason.trim()}
+                  onClick={() => handleSingleAction(rejectModal.claimId, 'reject', rejectReason.trim())}
+                >
+                  Confirm Rejection
+                </Button>
+              </DialogFooter>
+            </>
           )}
         </DialogContent>
       </Dialog>

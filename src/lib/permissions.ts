@@ -35,6 +35,7 @@ export type UserRole =
   | 'management'
   | 'intern'
   | 'architect'
+  | 'security'
   | 'client';
 
 export interface Permission {
@@ -632,6 +633,23 @@ export const rolePermissions: Record<UserRole, RolePermissions> = {
     reimbursements: viewOnly,
   },
 
+  // Security - Dedicated Gate Security access only
+  security: {
+    dashboard: viewOnly,
+    clients: defaultPermission,
+    projects: defaultPermission,
+    team: defaultPermission,
+    finance: defaultPermission,
+    content: defaultPermission,
+    settings: defaultPermission,
+    dailyUpdate: defaultPermission,
+    myAccount: defaultPermission,
+    helpDesk: defaultPermission,
+    inquiry: defaultPermission,
+    tasks: defaultPermission,
+    reimbursements: defaultPermission,
+  },
+
   // Client - Limited access
   client: {
     dashboard: viewOnly,
@@ -799,6 +817,7 @@ export function getRoleName(role: UserRole): string {
     management: 'Management',
     intern: 'Intern',
     architect: 'Architect',
+    security: 'Gate Security',
     client: 'Client',
   };
 
