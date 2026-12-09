@@ -76,7 +76,7 @@ export async function getPolicyForEmployee(
         min_hours_full_day: 8.0,
         grace_period_late_minutes: 15,
         grace_period_early_exit_minutes: 15,
-        is_flexible: false,
+        is_flexible: true,
         rounding_minutes: 0,
         auto_mark_absence: true,
         unpaid_break_duration_minutes: 60,
@@ -90,30 +90,59 @@ export async function getPolicyForEmployee(
     }
 
     // 3. Match policies based on target assignments
-    // Target assignments are stored in target_assignment JSONB e.g. { "departments": ["HR", "Engineering"], "grades": ["A"] }
+    const normalizeTargetList = (val: unknown): string[] => {
+      const items = Array.isArray(val)
+        ? val.map((v) => String(v).trim())
+        : typeof val === 'string'
+        ? val.split(',').map((v) => v.trim())
+        : [];
+      return items.filter(
+        (v) =>
+          v.length > 0 &&
+          !['all', 'all branches', 'all departments', 'all grades', 'all designations'].includes(
+            v.toLowerCase()
+          )
+      );
+    };
+
     for (const policy of policies) {
       if (policy.is_default) continue;
 
       const assignment = policy.target_assignment || {};
+      const targetDepts = normalizeTargetList(assignment.departments);
+      const targetGrades = normalizeTargetList(assignment.designations ?? assignment.grades);
+      const targetBranches = normalizeTargetList(assignment.locations ?? assignment.branches);
+
+      const hasTargetFilter =
+        targetDepts.length > 0 || targetGrades.length > 0 || targetBranches.length > 0;
+      if (!hasTargetFilter) continue;
+
       let matches = true;
+      if (targetDepts.length > 0) {
+        const empDept = String(employee.department || '').trim().toLowerCase();
+        if (!targetDepts.some((d) => d.toLowerCase() === empDept)) {
+          matches = false;
+        }
+      }
+      if (targetGrades.length > 0) {
+        const empGrade = String(employee.grade || employee.designation || '').trim().toLowerCase();
+        const empDesig = String(employee.designation || '').trim().toLowerCase();
+        if (!targetGrades.some((g) => g.toLowerCase() === empGrade || g.toLowerCase() === empDesig)) {
+          matches = false;
+        }
+      }
+      if (targetBranches.length > 0) {
+        const empBranch = String(
+          employee.branch || employee.work_location || employee.location || ''
+        )
+          .trim()
+          .toLowerCase();
+        if (!targetBranches.some((b) => b.toLowerCase() === empBranch)) {
+          matches = false;
+        }
+      }
 
-      if (assignment.departments && assignment.departments.length > 0) {
-        if (!assignment.departments.includes(employee.department)) {
-          matches = false;
-        }
-      }
-      if (assignment.designations && assignment.designations.length > 0) {
-        if (!assignment.designations.includes(employee.designation)) {
-          matches = false;
-        }
-      }
-      if (assignment.locations && assignment.locations.length > 0) {
-        if (!assignment.locations.includes(employee.location)) {
-          matches = false;
-        }
-      }
-
-      if (matches && Object.keys(assignment).length > 0) {
+      if (matches) {
         return policy as AttendancePolicy;
       }
     }
@@ -403,4 +432,47 @@ export async function calculateAttendance(
     isEarlyExit,
     exceptions,
   };
+}
+
+/**
+ * Returns the local YYYY-MM-DD calendar date for a given Date in the target time zone.
+ * Defaults to Asia/Kolkata so punches between 00:00 and 05:30 IST map to the local date.
+ */
+export function getLocalAttendanceDate(
+  date: Date = new Date(),
+  timeZone: string = 'Asia/Kolkata'
+): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+/**
+ * Returns the previous calendar date (YYYY-MM-DD) for a given YYYY-MM-DD date string.
+ */
+export function getPreviousDateStr(dateStr: string): string {
+  const dt = new Date(`${dateStr}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  return dt.toISOString().split('T')[0];
+}
+
+/**
+ * Checks if a YYYY-MM-DD date falls on one of the policy's configured weekly off days.
+ */
+export function isWeeklyOffDate(
+  dateStr: string,
+  weeklyOffDays: string = 'Saturday,Sunday',
+  timeZone: string = 'Asia/Kolkata'
+): boolean {
+  const dayOfWeek = new Date(`${dateStr}T12:00:00+05:30`)
+    .toLocaleDateString('en-US', { weekday: 'long', timeZone })
+    .toLowerCase();
+  const configured = (weeklyOffDays || '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+  return configured.includes(dayOfWeek);
 }

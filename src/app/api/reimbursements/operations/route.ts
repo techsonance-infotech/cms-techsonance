@@ -258,7 +258,9 @@ export const GET = withApiHandler(async (request, context) => {
       totalApprovedAmount: totalApproved,
       totalTaxClaimed,
       pendingApprovals: pendingApprovalsCount,
-      ocrScanAccuracy: '99.4%',
+      ocrScanAccuracy: claims.length > 0
+        ? `${Math.round((claims.filter((c) => Boolean(c.ocrScanned)).length / claims.length) * 100)}%`
+        : '0%',
       fraudRiskCount: claims.filter(c => c.fraudRiskScore === 'High' || c.isDuplicateFlagged).length
     },
     claims

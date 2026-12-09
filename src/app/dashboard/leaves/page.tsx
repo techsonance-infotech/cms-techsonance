@@ -146,6 +146,17 @@ export default function LeavesPage() {
   const [deletingLeave, setDeletingLeave] = useState<LeaveRequest | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
+  // Comp-Off states
+  const [compOffRequests, setCompOffRequests] = useState<any[]>([]);
+  const [compOffBalance, setCompOffBalance] = useState(0);
+  const [compOffExpiringSoon, setCompOffExpiringSoon] = useState(0);
+  const [eligibleWorkedDates, setEligibleWorkedDates] = useState<string[]>([]);
+  const [compOffCanApprove, setCompOffCanApprove] = useState(false);
+  const [compOffWorkedDate, setCompOffWorkedDate] = useState('');
+  const [compOffDays, setCompOffDays] = useState('1');
+  const [compOffReason, setCompOffReason] = useState('');
+  const [submittingCompOff, setSubmittingCompOff] = useState(false);
+
   useEffect(() => {
     fetchCurrentUser();
   }, []);
@@ -159,10 +170,93 @@ export default function LeavesPage() {
     }
   }, [user]);
 
+  const fetchCompOff = async () => {
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('session_token') : null;
+      const res = await fetch('/api/leaves/comp-off', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const json = await res.json();
+        setCompOffRequests(Array.isArray(json.requests) ? json.requests : []);
+        setCompOffBalance(Number(json.balance || 0));
+        setCompOffExpiringSoon(Number(json.expiringSoon || 0));
+        setEligibleWorkedDates(Array.isArray(json.eligibleWorkedDates) ? json.eligibleWorkedDates : []);
+        setCompOffCanApprove(Boolean(json.canApprove));
+      }
+    } catch {
+      // Non-blocking
+    }
+  };
+
+  const handleSubmitCompOff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!compOffWorkedDate || !compOffReason.trim()) {
+      toast.error('Please select the worked date and enter a reason');
+      return;
+    }
+    setSubmittingCompOff(true);
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('session_token') : null;
+      const res = await fetch('/api/leaves/comp-off', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          workedDate: compOffWorkedDate,
+          days: Number(compOffDays),
+          reason: compOffReason.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to submit Comp-Off');
+      toast.success('Comp-Off request submitted (valid for 90 days once approved)');
+      setCompOffWorkedDate('');
+      setCompOffReason('');
+      await fetchCompOff();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not submit Comp-Off');
+    } finally {
+      setSubmittingCompOff(false);
+    }
+  };
+
+  const handleCompOffDecision = async (id: string, action: 'approve' | 'reject') => {
+    let rejectionReason = '';
+    if (action === 'reject') {
+      const input = typeof window !== 'undefined' ? window.prompt('Enter rejection reason:') : '';
+      if (!input || !input.trim()) {
+        toast.error('Rejection reason is required');
+        return;
+      }
+      rejectionReason = input.trim();
+    }
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('session_token') : null;
+      const res = await fetch('/api/leaves/comp-off', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ id, action, rejectionReason }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update Comp-Off');
+      toast.success(`Comp-Off ${action === 'approve' ? 'approved' : 'rejected'}`);
+      await fetchCompOff();
+    } catch (err: any) {
+      toast.error(err.message || 'Action failed');
+    }
+  };
+
   useEffect(() => {
     if (user) {
       fetchLeaveRequests();
       fetchCompanyHolidays();
+      fetchCompOff();
     }
   }, [user, employeeData, statusFilter, holidayYear]);
 
@@ -461,6 +555,9 @@ export default function LeavesPage() {
           </TabsTrigger>
           <TabsTrigger value="holidays" className="rounded-full px-4 py-2">
             Company Holidays
+          </TabsTrigger>
+          <TabsTrigger value="comp-off" className="rounded-full px-4 py-2">
+            Comp-Off Credits ({compOffBalance})
           </TabsTrigger>
         </TabsList>
 
@@ -770,6 +867,159 @@ export default function LeavesPage() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="comp-off" className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <Card>
+              <CardContent className="pt-5">
+                <div className="text-xs text-muted-foreground font-semibold">Available Comp-Off Balance</div>
+                <div className="text-3xl font-black mt-1">{compOffBalance} Days</div>
+                <div className="text-xs text-muted-foreground mt-1">Valid for 90 days from worked date</div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-5">
+                <div className="text-xs text-muted-foreground font-semibold">Expiring Within 30 Days</div>
+                <div className="text-3xl font-black text-amber-600 mt-1">{compOffExpiringSoon} Days</div>
+                <div className="text-xs text-muted-foreground mt-1">Use before expiry date</div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-5">
+                <div className="text-xs text-muted-foreground font-semibold">Eligible Weekend / Holiday Days</div>
+                <div className="text-3xl font-black text-emerald-600 mt-1">{eligibleWorkedDates.length}</div>
+                <div className="text-xs text-muted-foreground mt-1">Unclaimed worked non-working days</div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <Card className="lg:col-span-5">
+              <CardHeader>
+                <CardTitle className="text-base">Request Comp-Off Credit</CardTitle>
+                <CardDescription>
+                  Claim compensatory off for working on a weekly off or company holiday.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSubmitCompOff} className="space-y-4">
+                  {eligibleWorkedDates.length > 0 && (
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">Quick-Select Eligible Worked Date</Label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {eligibleWorkedDates.slice(0, 6).map((d) => (
+                          <Button
+                            key={d}
+                            type="button"
+                            size="sm"
+                            variant={compOffWorkedDate === d ? 'default' : 'outline'}
+                            onClick={() => setCompOffWorkedDate(d)}
+                            className="h-7 text-xs"
+                          >
+                            {d}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">Worked Date *</Label>
+                      <Input
+                        type="date"
+                        value={compOffWorkedDate}
+                        onChange={(e) => setCompOffWorkedDate(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">Credit Days *</Label>
+                      <Select value={compOffDays} onValueChange={setCompOffDays}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="1">1.0 Full Day</SelectItem>
+                          <SelectItem value="0.5">0.5 Half Day</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Work / Project Justification *</Label>
+                    <Input
+                      placeholder="e.g. Weekend production deployment / Urgent client release"
+                      value={compOffReason}
+                      onChange={(e) => setCompOffReason(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    disabled={submittingCompOff}
+                    className="w-full bg-[#f87941] hover:bg-[#e06634] text-white font-bold"
+                  >
+                    {submittingCompOff ? 'Submitting...' : 'Submit Comp-Off Request'}
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-7">
+              <CardHeader>
+                <CardTitle className="text-base">Comp-Off Ledger & Approvals</CardTitle>
+                <CardDescription>Tracks worked dates, 90-day expiry, and approval status</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="rounded-md border overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        {compOffCanApprove && <TableHead>Employee</TableHead>}
+                        <TableHead>Worked Date</TableHead>
+                        <TableHead>Days</TableHead>
+                        <TableHead>Expires On</TableHead>
+                        <TableHead>Status</TableHead>
+                        {compOffCanApprove && <TableHead className="text-right">Actions</TableHead>}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {compOffRequests.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={compOffCanApprove ? 6 : 4} className="text-center py-6 text-muted-foreground">
+                            No Comp-Off requests found.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        compOffRequests.map((item) => (
+                          <TableRow key={item.id}>
+                            {compOffCanApprove && <TableCell className="font-medium">{item.employeeName}</TableCell>}
+                            <TableCell>{formatDateOrdinal(item.worked_date)}</TableCell>
+                            <TableCell>{item.days}d</TableCell>
+                            <TableCell>{formatDateOrdinal(item.expires_at)}</TableCell>
+                            <TableCell>{getLeaveStatusBadge(item.effectiveStatus || item.status)}</TableCell>
+                            {compOffCanApprove && (
+                              <TableCell className="text-right">
+                                {item.status === 'pending' && (
+                                  <div className="flex justify-end gap-1">
+                                    <Button variant="ghost" size="sm" onClick={() => handleCompOffDecision(item.id, 'approve')}>
+                                      <Check className="h-4 w-4 text-green-600" />
+                                    </Button>
+                                    <Button variant="ghost" size="sm" onClick={() => handleCompOffDecision(item.id, 'reject')}>
+                                      <X className="h-4 w-4 text-red-600" />
+                                    </Button>
+                                  </div>
+                                )}
+                              </TableCell>
+                            )}
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
         </TabsContent>
       </Tabs>
 

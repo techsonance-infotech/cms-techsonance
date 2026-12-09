@@ -2457,6 +2457,28 @@ paths:
       responses:
         200:
           description: "Successful request execution."
+  "/api/leaves/comp-off":
+    get:
+      tags:
+        - leaves
+      summary: "GET handler for /api/leaves/comp-off"
+      responses:
+        200:
+          description: "Successful request execution."
+    post:
+      tags:
+        - leaves
+      summary: "POST handler for /api/leaves/comp-off"
+      responses:
+        200:
+          description: "Successful request execution."
+    patch:
+      tags:
+        - leaves
+      summary: "PATCH handler for /api/leaves/comp-off"
+      responses:
+        200:
+          description: "Successful request execution."
   "/api/media-library":
     get:
       tags:
@@ -2655,6 +2677,36 @@ paths:
       tags:
         - offboarding
       summary: "POST handler for /api/offboarding/events"
+      responses:
+        200:
+          description: "Successful request execution."
+  "/api/offboarding/revoke-access":
+    post:
+      tags:
+        - offboarding
+      summary: "POST handler for /api/offboarding/revoke-access"
+      responses:
+        200:
+          description: "Successful request execution."
+  "/api/offboarding/self":
+    get:
+      tags:
+        - offboarding
+      summary: "GET handler for /api/offboarding/self"
+      responses:
+        200:
+          description: "Successful request execution."
+    post:
+      tags:
+        - offboarding
+      summary: "POST handler for /api/offboarding/self"
+      responses:
+        200:
+          description: "Successful request execution."
+    delete:
+      tags:
+        - offboarding
+      summary: "DELETE handler for /api/offboarding/self"
       responses:
         200:
           description: "Successful request execution."

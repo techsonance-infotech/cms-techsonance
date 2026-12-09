@@ -20,6 +20,13 @@ export default function PolicyConfigurator({ tenantId }: PolicyConfiguratorProps
   const [saving, setSaving] = useState(false);
   const [selectedPolicy, setSelectedPolicy] = useState<any | null>(null);
 
+  // DB Dropdown Options State
+  const [targetOptions, setTargetOptions] = useState<{
+    branches: string[];
+    departments: string[];
+    grades: string[];
+  }>({ branches: [], departments: [], grades: [] });
+
   // AI Optimizer State
   const [aiRecommendation, setAiRecommendation] = useState<any | null>(null);
   const [optimizing, setOptimizing] = useState(false);
@@ -33,7 +40,7 @@ export default function PolicyConfigurator({ tenantId }: PolicyConfiguratorProps
     minHoursFullDay: 8.0,
     gracePeriodLateMinutes: 15,
     gracePeriodEarlyExitMinutes: 15,
-    isFlexible: false,
+    isFlexible: true,
     roundingMinutes: 0,
     autoMarkAbsence: true,
     unpaidBreakDurationMinutes: 60,
@@ -80,8 +87,28 @@ export default function PolicyConfigurator({ tenantId }: PolicyConfiguratorProps
     }
   };
 
+  const fetchTargetOptions = async () => {
+    try {
+      const token = getStoredSessionToken();
+      const response = await fetch('/api/attendance/policies?meta=options', {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setTargetOptions({
+          branches: Array.isArray(data?.branches) ? data.branches : [],
+          departments: Array.isArray(data?.departments) ? data.departments : [],
+          grades: Array.isArray(data?.grades) ? data.grades : [],
+        });
+      }
+    } catch {
+      // Non-blocking fallback
+    }
+  };
+
   useEffect(() => {
     fetchPolicies();
+    fetchTargetOptions();
   }, []);
 
   const loadPolicyIntoForm = (policy: any) => {
@@ -95,7 +122,7 @@ export default function PolicyConfigurator({ tenantId }: PolicyConfiguratorProps
       minHoursFullDay: policy.min_hours_full_day,
       gracePeriodLateMinutes: policy.grace_period_late_minutes,
       gracePeriodEarlyExitMinutes: policy.grace_period_early_exit_minutes,
-      isFlexible: policy.is_flexible,
+      isFlexible: policy.is_flexible ?? true,
       roundingMinutes: policy.rounding_minutes,
       autoMarkAbsence: policy.auto_mark_absence,
       unpaidBreakDurationMinutes: policy.unpaid_break_duration_minutes,
@@ -133,7 +160,7 @@ export default function PolicyConfigurator({ tenantId }: PolicyConfiguratorProps
       minHoursFullDay: 8.0,
       gracePeriodLateMinutes: 15,
       gracePeriodEarlyExitMinutes: 15,
-      isFlexible: false,
+      isFlexible: true,
       roundingMinutes: 0,
       autoMarkAbsence: true,
       unpaidBreakDurationMinutes: 60,
@@ -473,42 +500,150 @@ Overtime eligibility: ${form.overtimeEligibility}`
                       </div>
                     </div>
 
+                    <div className="flex items-center space-x-2 pt-1">
+                      <input
+                        type="checkbox"
+                        id="policyIsFlexible"
+                        checked={!!form.isFlexible}
+                        onChange={(e) => setForm({ ...form, isFlexible: e.target.checked })}
+                        className="rounded border-slate-300 dark:border-slate-700 text-[#f87941] w-4 h-4 focus:ring-[#f87941]"
+                      />
+                      <label htmlFor="policyIsFlexible" className="text-xs text-slate-600 dark:text-slate-300 font-semibold cursor-pointer">
+                        Hours-Only Mode (No Fixed Shift — evaluate Full Day / Half Day by net hours worked after break)
+                      </label>
+                    </div>
+
+                    <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-900">
+                      <Label className="text-slate-500">Weekly Off Days (Weekend / Non-Working Days)</Label>
+                      <div className="flex flex-wrap gap-2">
+                        {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day) => {
+                          const selectedDays = String(form.weeklyOffDays || '')
+                            .split(',')
+                            .map((d) => d.trim())
+                            .filter(Boolean);
+                          const isSelected = selectedDays.some((d) => d.toLowerCase() === day.toLowerCase());
+                          return (
+                            <button
+                              key={day}
+                              type="button"
+                              onClick={() => {
+                                const next = isSelected
+                                  ? selectedDays.filter((d) => d.toLowerCase() !== day.toLowerCase())
+                                  : [...selectedDays, day];
+                                setForm({ ...form, weeklyOffDays: next.join(',') });
+                              }}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                isSelected
+                                  ? 'bg-[#f87941] text-white border-[#f87941]'
+                                  : 'bg-white dark:bg-[#1E1F22] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#f87941]/50'
+                              }`}
+                            >
+                              {day}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Check-ins on selected weekly off days are routed to Manager/HR approval instead of normal weekday attendance.
+                      </p>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-100 dark:border-slate-900 pt-3">
                       <div className="space-y-1.5">
-                        <Label className="text-slate-500">Target Branches (comma-separated)</Label>
-                        <Input
-                          placeholder="e.g. Bangalore, Mumbai"
-                          value={form.targetAssignment.branches}
-                          onChange={(e) => setForm({
-                            ...form,
-                            targetAssignment: { ...form.targetAssignment, branches: e.target.value }
-                          })}
-                          className="bg-white dark:bg-[#1E1F22] border-slate-200 dark:border-slate-800 text-xs h-9"
-                        />
+                        <Label className="text-slate-500">Target Branches</Label>
+                        <Select
+                          value={form.targetAssignment.branches || 'All Branches'}
+                          onValueChange={(value) =>
+                            setForm({
+                              ...form,
+                              targetAssignment: { ...form.targetAssignment, branches: value },
+                            })
+                          }
+                        >
+                          <SelectTrigger className="bg-white dark:bg-[#1E1F22] border-slate-200 dark:border-slate-800 text-xs h-9">
+                            <SelectValue placeholder="All Branches" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="All Branches">All Branches</SelectItem>
+                            {Array.from(
+                              new Set([
+                                ...targetOptions.branches,
+                                ...(form.targetAssignment.branches &&
+                                form.targetAssignment.branches !== 'All Branches'
+                                  ? [form.targetAssignment.branches]
+                                  : []),
+                              ])
+                            ).map((branch) => (
+                              <SelectItem key={branch} value={branch}>
+                                {branch}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-slate-500">Target Departments</Label>
-                        <Input
-                          placeholder="e.g. HR, Engineering"
-                          value={form.targetAssignment.departments}
-                          onChange={(e) => setForm({
-                            ...form,
-                            targetAssignment: { ...form.targetAssignment, departments: e.target.value }
-                          })}
-                          className="bg-white dark:bg-[#1E1F22] border-slate-200 dark:border-slate-800 text-xs h-9"
-                        />
+                        <Select
+                          value={form.targetAssignment.departments || 'All Departments'}
+                          onValueChange={(value) =>
+                            setForm({
+                              ...form,
+                              targetAssignment: { ...form.targetAssignment, departments: value },
+                            })
+                          }
+                        >
+                          <SelectTrigger className="bg-white dark:bg-[#1E1F22] border-slate-200 dark:border-slate-800 text-xs h-9">
+                            <SelectValue placeholder="All Departments" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="All Departments">All Departments</SelectItem>
+                            {Array.from(
+                              new Set([
+                                ...targetOptions.departments,
+                                ...(form.targetAssignment.departments &&
+                                form.targetAssignment.departments !== 'All Departments'
+                                  ? [form.targetAssignment.departments]
+                                  : []),
+                              ])
+                            ).map((dept) => (
+                              <SelectItem key={dept} value={dept}>
+                                {dept}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </div>
                       <div className="space-y-1.5">
-                        <Label className="text-slate-500">Designation Grades</Label>
-                        <Input
-                          placeholder="e.g. A, B, L1, L2"
-                          value={form.targetAssignment.grades}
-                          onChange={(e) => setForm({
-                            ...form,
-                            targetAssignment: { ...form.targetAssignment, grades: e.target.value }
-                          })}
-                          className="bg-white dark:bg-[#1E1F22] border-slate-200 dark:border-slate-800 text-xs h-9"
-                        />
+                        <Label className="text-slate-500">Designation / Grades</Label>
+                        <Select
+                          value={form.targetAssignment.grades || 'All Designations'}
+                          onValueChange={(value) =>
+                            setForm({
+                              ...form,
+                              targetAssignment: { ...form.targetAssignment, grades: value },
+                            })
+                          }
+                        >
+                          <SelectTrigger className="bg-white dark:bg-[#1E1F22] border-slate-200 dark:border-slate-800 text-xs h-9">
+                            <SelectValue placeholder="All Designations" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="All Designations">All Designations</SelectItem>
+                            {Array.from(
+                              new Set([
+                                ...targetOptions.grades,
+                                ...(form.targetAssignment.grades &&
+                                form.targetAssignment.grades !== 'All Designations'
+                                  ? [form.targetAssignment.grades]
+                                  : []),
+                              ])
+                            ).map((grade) => (
+                              <SelectItem key={grade} value={grade}>
+                                {grade}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </div>
                     </div>
                   </TabsContent>

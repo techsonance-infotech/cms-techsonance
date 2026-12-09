@@ -4,7 +4,14 @@ import { BadRequestError, ConflictError, NotFoundError } from '@/server/http/err
 import { checkOutSchema } from '@/server/validation/attendance';
 import { getCurrentSupabaseActor, getAdminRouteSupabase } from '@/server/supabase/route-helpers';
 import { listSupabaseProfilesByAuthIds } from '@/server/supabase/users';
-import { getPolicyForEmployee, getShiftForEmployee, applyRounding, parseShiftTime } from '@/server/attendance/engine';
+import {
+  getPolicyForEmployee,
+  getShiftForEmployee,
+  applyRounding,
+  parseShiftTime,
+  getLocalAttendanceDate,
+  getPreviousDateStr,
+} from '@/server/attendance/engine';
 import { logAuditAction, publishDomainEvent } from '@/server/events/dispatcher';
 
 async function resolveSupabaseEmployeeForCheckout(accessToken: string, tenantId: string, tagUid?: string | null, employeeId?: number | null) {
@@ -56,26 +63,37 @@ export const POST = withApiHandler(async (request, context) => {
     throw new BadRequestError('Insufficient permissions. You can only log your own attendance.');
   }
 
-  const today = new Date().toISOString().split('T')[0];
-  const { data: activeCheckIn } = await supabase.from('attendance_records').select('*')
-    .eq('employee_id', resolved.employeeId)
-    .eq('date', today)
-    .eq('tenant_id', tenantId)
-    .is('time_out', null)
-    .single();
-  if (!activeCheckIn) throw new NotFoundError('No active check-in found for today');
-
   const nowDate = new Date();
+  const today = getLocalAttendanceDate(nowDate);
+  const yesterday = getPreviousDateStr(today);
+  const { data: openCheckIns } = await supabase
+    .from('attendance_records')
+    .select('*')
+    .eq('employee_id', resolved.employeeId)
+    .eq('tenant_id', tenantId)
+    .in('date', [today, yesterday])
+    .is('time_out', null)
+    .order('time_in', { ascending: false })
+    .limit(1);
+  const activeCheckIn = openCheckIns?.[0];
+  if (
+    !activeCheckIn ||
+    (activeCheckIn.date !== today &&
+      nowDate.getTime() - new Date(activeCheckIn.time_in).getTime() > 20 * 3600 * 1000)
+  ) {
+    throw new NotFoundError('No active check-in found for today');
+  }
+
   const clientIp = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip');
   const userAgent = request.headers.get('user-agent');
 
   // --- RESOLVE POLICY & SHIFT RULES ---
   const policy = await getPolicyForEmployee(supabase, tenantId, resolved.employeeId);
-  const shift = await getShiftForEmployee(supabase, tenantId, resolved.employeeId, today);
+  const shift = await getShiftForEmployee(supabase, tenantId, resolved.employeeId, activeCheckIn.date);
 
   const roundedIn = applyRounding(new Date(activeCheckIn.time_in), policy.rounding_minutes);
   const roundedOut = applyRounding(nowDate, policy.rounding_minutes);
-  const shiftEnd = parseShiftTime(shift.end_time, today);
+  const shiftEnd = parseShiftTime(shift.end_time, activeCheckIn.date);
 
   // Early Departure Check
   let isEarlyExit = false;

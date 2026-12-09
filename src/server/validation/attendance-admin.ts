@@ -80,7 +80,7 @@ export const attendancePolicySchema = z.object({
   minHoursFullDay: z.coerce.number().positive().default(8.0),
   gracePeriodLateMinutes: z.coerce.number().int().nonnegative().default(15),
   gracePeriodEarlyExitMinutes: z.coerce.number().int().nonnegative().default(15),
-  isFlexible: z.boolean().default(false),
+  isFlexible: z.boolean().default(true),
   roundingMinutes: z.coerce.number().int().nonnegative().default(0),
   autoMarkAbsence: z.boolean().default(true),
   unpaidBreakDurationMinutes: z.coerce.number().int().nonnegative().default(60),
