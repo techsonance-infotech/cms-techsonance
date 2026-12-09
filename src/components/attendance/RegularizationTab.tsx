@@ -122,6 +122,21 @@ export default function RegularizationTab({ tenantId, isFullAccess, employeeId, 
       return;
     }
 
+    const existingForDate = requests.find(
+      (r) =>
+        Number(r.employee_id) === Number(targetEmployeeId) &&
+        String(r.date) === String(form.date) &&
+        (r.status === 'pending' || r.status === 'approved')
+    );
+    if (existingForDate) {
+      toast.error(
+        existingForDate.status === 'approved'
+          ? `Regularization for ${form.date} is already approved.`
+          : `A pending regularization request already exists for ${form.date}.`
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const formattedTimeIn = form.requestedTimeIn ? new Date(`${form.date}T${form.requestedTimeIn}:00+05:30`).toISOString() : `${form.date}T09:00:00+05:30`;
@@ -451,14 +466,36 @@ export default function RegularizationTab({ tenantId, isFullAccess, employeeId, 
                       />
                     </div>
 
-                    <DialogFooter className="pt-2">
-                      <Button type="button" variant="outline" size="sm" onClick={() => setShowRequestDialog(false)} className="h-9 text-xs">
-                        Cancel
-                      </Button>
-                      <Button type="submit" disabled={submitting} className="bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9 text-xs">
-                        {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Submit Adjustment'}
-                      </Button>
-                    </DialogFooter>
+                    {(() => {
+                      const targetEmpId = isFullAccess && selectedStaffId ? Number(selectedStaffId) : employeeId;
+                      const duplicate = targetEmpId
+                        ? requests.find(
+                            (r) =>
+                              Number(r.employee_id) === Number(targetEmpId) &&
+                              String(r.date) === String(form.date) &&
+                              (r.status === 'pending' || r.status === 'approved')
+                          )
+                        : null;
+                      return (
+                        <>
+                          {duplicate && (
+                            <div className="rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-900/50 dark:bg-amber-950/30 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                              {duplicate.status === 'approved'
+                                ? `A regularization request for ${form.date} has already been approved.`
+                                : `A pending regularization request already exists for ${form.date}. You cannot submit another until it is reviewed.`}
+                            </div>
+                          )}
+                          <DialogFooter className="pt-2">
+                            <Button type="button" variant="outline" size="sm" onClick={() => setShowRequestDialog(false)} className="h-9 text-xs">
+                              Cancel
+                            </Button>
+                            <Button type="submit" disabled={submitting || !!duplicate} className="bg-[#f87941] hover:bg-[#e06634] text-white font-bold h-9 text-xs">
+                              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Submit Adjustment'}
+                            </Button>
+                          </DialogFooter>
+                        </>
+                      );
+                    })()}
                   </form>
                 </DialogContent>
               </Dialog>

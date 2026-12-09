@@ -16,9 +16,10 @@ import {
   Clock, Calendar, Users, ArrowRightLeft, Sparkles, ShieldCheck,
   Plus, Check, XCircle, RefreshCw, SendHorizontal, Filter, BarChart3,
   Building2, Moon, Sun, Sunrise, Sunset, Sliders, DollarSign, Layers,
-  AlertCircle, CheckCircle2, Zap, Inbox
+  AlertCircle, CheckCircle2, Zap, Inbox, Pencil, Trash2, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ContentSkeleton } from '@/components/ui/dashboard-skeleton';
 
 const SHIFT_TYPES = [
   { id: 'general', name: 'General Shift (09:00 - 18:00)', icon: Sun, color: 'bg-blue-500/10 text-blue-600' },
@@ -73,11 +74,31 @@ export default function ShiftManagementPage() {
   const [rosterAssignments, setRosterAssignments] = useState<any[]>([]);
   const [shiftSwaps, setShiftSwaps] = useState<SwapReq[]>([]);
   const [utilizationMetrics, setUtilizationMetrics] = useState({
-    rosterCoveragePercent: '98.4%',
-    nightShiftDifferentialHours: 142,
+    rosterCoveragePercent: '0%',
+    nightShiftDifferentialHours: 0,
+    restGapViolations: 0,
+    fatigueScore: 100,
     labourLawComplianceScore: '100% Compliant (11h Rest Gaps Enforced)',
     pendingSwapsCount: 0
   });
+
+  // Roster Week Navigation & Cell Edit State
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [editingCell, setEditingCell] = useState<{ emp: RosterEmp; dateStr: string; assignment: any } | null>(null);
+  const [cellShiftId, setCellShiftId] = useState('');
+  const [cellWeeklyOff, setCellWeeklyOff] = useState(false);
+  const [savingCell, setSavingCell] = useState(false);
+
+  // Edit Shift Definition State
+  const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
+
+  // New Swap Request Dialog State
+  const [showSwapDialog, setShowSwapDialog] = useState(false);
+  const [swapTargetUserId, setSwapTargetUserId] = useState('');
+  const [swapRequesterDate, setSwapRequesterDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [swapTargetDate, setSwapTargetDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [swapReason, setSwapReason] = useState('');
+  const [submittingSwap, setSubmittingSwap] = useState(false);
 
   // Bulk Assignment Dialog State
   const [showBulkDialog, setShowBulkDialog] = useState(false);
@@ -165,25 +186,152 @@ export default function ShiftManagementPage() {
       };
 
       const res = await fetch('/api/shifts/management', {
-        method: 'POST',
+        method: editingShiftId ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { 'Authorization': `Bearer ${token}` } : {})
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(editingShiftId ? { id: editingShiftId, ...payload } : payload)
       });
 
       const resData = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(resData.error || 'Failed to create shift');
+      if (!res.ok) throw new Error(resData.error || 'Failed to save shift');
 
-      toast.success(resData.message || 'Shift Definition created successfully!');
+      toast.success(resData.message || (editingShiftId ? 'Shift Definition updated!' : 'Shift Definition created successfully!'));
       await loadShiftDataFromApi();
       setShiftName('');
+      setEditingShiftId(null);
     } catch (err: any) {
       console.error(err);
-      toast.error(err.message || 'Error creating shift');
+      toast.error(err.message || 'Error saving shift');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleEditShift = (s: ShiftDef) => {
+    setEditingShiftId(s.id);
+    setShiftName(s.name);
+    setShiftType(s.shift_type || 'general');
+    setStartTime(String(s.start_time || '09:00:00').slice(0, 5));
+    setEndTime(String(s.end_time || '18:00:00').slice(0, 5));
+    setBreakMinutes(Number(s.break_duration_minutes ?? 60));
+    setDiffPay(Number(s.differential_pay_percentage ?? 0));
+  };
+
+  const handleDeleteShift = async (id: string) => {
+    try {
+      const token = localStorage.getItem('session_token');
+      const res = await fetch(`/api/shifts/management?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Failed to delete shift');
+      toast.success(json.message || 'Shift deleted');
+      if (editingShiftId === id) {
+        setEditingShiftId(null);
+        setShiftName('');
+      }
+      await loadShiftDataFromApi();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not delete shift');
+    }
+  };
+
+  const handleSaveCellAssignment = async () => {
+    if (!editingCell) return;
+    if (!cellWeeklyOff && !cellShiftId) {
+      toast.error('Please select a shift or mark Weekly Off');
+      return;
+    }
+    setSavingCell(true);
+    try {
+      const token = localStorage.getItem('session_token');
+      const res = await fetch('/api/shifts/management', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          isRosterAssignment: true,
+          userId: editingCell.emp.id,
+          shiftId: cellWeeklyOff ? null : cellShiftId,
+          rosterDate: editingCell.dateStr,
+          isWeeklyOff: cellWeeklyOff,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Failed to assign cell');
+      toast.success(json.message || 'Roster slot updated');
+      setEditingCell(null);
+      await loadShiftDataFromApi();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not update slot');
+    } finally {
+      setSavingCell(false);
+    }
+  };
+
+  const handleClearCellAssignment = async () => {
+    if (!editingCell?.assignment?.id) {
+      setEditingCell(null);
+      return;
+    }
+    setSavingCell(true);
+    try {
+      const token = localStorage.getItem('session_token');
+      const res = await fetch(
+        `/api/shifts/management?assignmentId=${encodeURIComponent(editingCell.assignment.id)}`,
+        {
+          method: 'DELETE',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        }
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Failed to clear slot');
+      toast.success('Roster slot cleared');
+      setEditingCell(null);
+      await loadShiftDataFromApi();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not clear slot');
+    } finally {
+      setSavingCell(false);
+    }
+  };
+
+  const handleCreateSwapRequest = async () => {
+    if (!swapTargetUserId || !swapRequesterDate || !swapTargetDate) {
+      toast.error('Please select colleague and both swap dates');
+      return;
+    }
+    setSubmittingSwap(true);
+    try {
+      const token = localStorage.getItem('session_token');
+      const res = await fetch('/api/shifts/management/swap', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          targetUserId: swapTargetUserId,
+          requesterDate: swapRequesterDate,
+          targetDate: swapTargetDate,
+          reason: swapReason.trim() || 'Peer Shift Swap',
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Failed to submit swap request');
+      toast.success(json.message || 'Swap request submitted');
+      setShowSwapDialog(false);
+      setSwapReason('');
+      await loadShiftDataFromApi();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not submit swap request');
+    } finally {
+      setSubmittingSwap(false);
     }
   };
 
@@ -252,11 +400,12 @@ export default function ShiftManagementPage() {
         }
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Auto-generation failed');
       toast.success(data.message || 'AI Roster auto-generated!');
       await loadShiftDataFromApi();
-    } catch (err) {
-      toast.error('Auto-generation failed');
+    } catch (err: any) {
+      toast.error(err?.message || 'Auto-generation failed');
     } finally {
       setAutoGenerating(false);
     }
@@ -275,11 +424,12 @@ export default function ShiftManagementPage() {
         body: JSON.stringify({ isApproval: true, swapId, action })
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to process swap action');
       toast.success(data.message || `Swap ${action}d successfully!`);
       await loadShiftDataFromApi();
-    } catch (err) {
-      toast.error('Failed to process swap action');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to process swap action');
     }
   };
 
@@ -300,17 +450,26 @@ export default function ShiftManagementPage() {
   };
 
   if (loading) {
-    return (
-      <div className="space-y-6 max-w-[1700px] mx-auto p-6 animate-pulse">
-        <div className="h-32 w-full bg-slate-200 dark:bg-zinc-800 rounded-3xl" />
-        <div className="h-14 w-full bg-slate-200 dark:bg-zinc-800 rounded-2xl" />
-        <div className="grid grid-cols-12 gap-6">
-          <div className="col-span-8 h-96 bg-slate-200 dark:bg-zinc-800 rounded-3xl" />
-          <div className="col-span-4 h-96 bg-slate-200 dark:bg-zinc-800 rounded-3xl" />
-        </div>
-      </div>
-    );
+    return <ContentSkeleton />;
   }
+
+  const weekDates = (() => {
+    const now = new Date();
+    const day = now.getDay();
+    const diff = now.getDate() - day + (day === 0 ? -6 : 1) + weekOffset * 7;
+    const monday = new Date(now.getFullYear(), now.getMonth(), diff);
+    return Array.from({ length: 7 }).map((_, i) => {
+      const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return {
+        dateStr: `${y}-${m}-${dd}`,
+        label: `${d.toLocaleDateString('en-US', { weekday: 'short' })} (${d.getDate()})`,
+        isWeekend: d.getDay() === 0 || d.getDay() === 6,
+      };
+    });
+  })();
 
   return (
     <div className="space-y-6 max-w-[1700px] mx-auto p-4 md:p-6 text-slate-900 dark:text-slate-100 animate-fadeIn">
@@ -419,8 +578,19 @@ export default function ShiftManagementPage() {
                     <Calendar className="h-4.5 w-4.5 text-[#f87941]" /> Interactive Multi-Employee Shift Roster Grid
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Weekly roster schedule showing assigned shifts, rotating rest days, and coverage status.
+                    Click any cell to assign a shift, mark Weekly Off, or clear a slot.
                   </CardDescription>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button variant="outline" size="sm" onClick={() => setWeekOffset((w) => w - 1)} className="h-8 rounded-xl text-xs">
+                    <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Prev Week
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setWeekOffset(0)} disabled={weekOffset === 0} className="h-8 rounded-xl text-xs">
+                    This Week
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setWeekOffset((w) => w + 1)} className="h-8 rounded-xl text-xs">
+                    Next Week <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                  </Button>
                 </div>
               </div>
             </CardHeader>
@@ -430,91 +600,66 @@ export default function ShiftManagementPage() {
                 <thead>
                   <tr className="bg-slate-50 dark:bg-zinc-900/60 text-slate-400 font-extrabold border-b uppercase text-[10px]">
                     <th className="p-4 px-6">Employee</th>
-                    {(() => {
-                      const today = new Date();
-                      const day = today.getDay();
-                      const diff = today.getDate() - day + (day === 0 ? -6 : 1);
-                      const monday = new Date(today.setDate(diff));
-                      return Array.from({ length: 7 }).map((_, i) => {
-                        const d = new Date(monday);
-                        d.setDate(monday.getDate() + i);
-                        const isWeekend = d.getDay() === 0 || d.getDay() === 6;
-                        return (
-                          <th key={i} className={`p-4 ${isWeekend ? 'text-purple-400' : ''}`}>
-                            {d.toLocaleDateString('en-US', { weekday: 'short' })} ({d.getDate()})
-                          </th>
-                        );
-                      });
-                    })()}
+                    {weekDates.map((wd) => (
+                      <th key={wd.dateStr} className={`p-4 ${wd.isWeekend ? 'text-purple-400' : ''}`}>
+                        {wd.label}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-zinc-850">
-                  {roster.map((emp) => {
-                    const today = new Date();
-                    const day = today.getDay();
-                    const diff = today.getDate() - day + (day === 0 ? -6 : 1);
-                    const monday = new Date(today.setDate(diff));
-                    const weekDates = Array.from({ length: 7 }).map((_, i) => {
-                      const d = new Date(monday);
-                      d.setDate(monday.getDate() + i);
-                      return d.toISOString().split('T')[0];
-                    });
+                  {roster.map((emp) => (
+                    <tr key={emp.id} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30">
+                      <td className="p-4 px-6">
+                        <div className="font-extrabold text-slate-900 dark:text-slate-100 text-xs">{emp.name}</div>
+                        <div className="text-[10px] text-slate-400">{emp.department} • {emp.designation}</div>
+                      </td>
 
-                    return (
-                      <tr key={emp.id} className="hover:bg-slate-50/70 dark:hover:bg-zinc-900/30">
-                        <td className="p-4 px-6">
-                          <div className="font-extrabold text-slate-900 dark:text-slate-100 text-xs">{emp.name}</div>
-                          <div className="text-[10px] text-slate-400">{emp.department} • {emp.designation}</div>
-                        </td>
+                      {weekDates.map(({ dateStr, isWeekend }) => {
+                        const assignment = rosterAssignments.find(
+                          (a) => String(a.user_id) === String(emp.id) && a.roster_date === dateStr
+                        );
+                        const shift = assignment?.shift_id
+                          ? shiftDefs.find((s) => s.id === assignment.shift_id)
+                          : null;
 
-                        {weekDates.map((dateStr) => {
-                          const assignment = rosterAssignments.find(
-                            (a) => String(a.user_id) === String(emp.id) && a.roster_date === dateStr
-                          );
-                          const dObj = new Date(dateStr);
-                          const isWeekend = dObj.getDay() === 0 || dObj.getDay() === 6;
+                        const openCellEditor = () => {
+                          setEditingCell({ emp, dateStr, assignment: assignment || null });
+                          setCellWeeklyOff(Boolean(assignment?.is_weekly_off));
+                          setCellShiftId(assignment?.shift_id || shiftDefs[0]?.id || '');
+                        };
 
-                          if (assignment) {
-                            if (assignment.is_weekly_off) {
-                              return (
-                                <td key={dateStr} className="p-3">
-                                  <Badge className="bg-slate-100 dark:bg-zinc-800 text-slate-400 border-none font-bold text-[9px]">
-                                    Weekly Off
-                                  </Badge>
-                                </td>
-                              );
-                            }
-                            const shift = shiftDefs.find((s) => s.id === assignment.shift_id);
-                            return (
-                              <td key={dateStr} className="p-3">
-                                <Badge className="bg-blue-500/10 text-blue-600 border-none font-bold text-[9px] px-2 py-1">
-                                  {shift ? `${shift.name} (${shift.start_time.slice(0, 5)}-${shift.end_time.slice(0, 5)})` : 'Assigned'}
-                                </Badge>
-                              </td>
-                            );
-                          }
-
-                          if (isWeekend) {
-                            return (
-                              <td key={dateStr} className="p-3">
+                        return (
+                          <td
+                            key={dateStr}
+                            onClick={openCellEditor}
+                            className="p-3 cursor-pointer hover:bg-[#f87941]/5 transition-colors"
+                            title="Click to edit shift assignment"
+                          >
+                            {assignment ? (
+                              assignment.is_weekly_off ? (
                                 <Badge className="bg-slate-100 dark:bg-zinc-800 text-slate-400 border-none font-bold text-[9px]">
                                   Weekly Off
                                 </Badge>
-                              </td>
-                            );
-                          }
-
-                          return (
-                            <td key={dateStr} className="p-3">
-                              <Badge className="bg-slate-100 dark:bg-zinc-800 text-slate-400/60 border-none font-bold text-[9px]">
-                                Not Scheduled
+                              ) : (
+                                <Badge className="bg-blue-500/10 text-blue-600 border-none font-bold text-[9px] px-2 py-1">
+                                  {shift ? `${shift.name} (${shift.start_time.slice(0, 5)}-${shift.end_time.slice(0, 5)})` : 'Assigned'}
+                                </Badge>
+                              )
+                            ) : isWeekend ? (
+                              <Badge className="bg-slate-100 dark:bg-zinc-800 text-slate-400 border-none font-bold text-[9px]">
+                                Weekly Off
                               </Badge>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
+                            ) : (
+                              <Badge className="bg-slate-100 dark:bg-zinc-800 text-slate-400/60 border-none font-bold text-[9px]">
+                                + Assign
+                              </Badge>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </CardContent>
@@ -532,7 +677,7 @@ export default function ShiftManagementPage() {
               <Card className="rounded-3xl border-slate-200 dark:border-zinc-800 shadow-md">
                 <CardHeader className="pb-3 border-b">
                   <CardTitle className="text-base font-black flex items-center gap-2">
-                    <Plus className="h-4.5 w-4.5 text-[#f87941]" /> Create Shift Definition & Differential Pay
+                    <Plus className="h-4.5 w-4.5 text-[#f87941]" /> {editingShiftId ? 'Edit Shift Definition' : 'Create Shift Definition & Differential Pay'}
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="pt-4 space-y-4">
@@ -605,18 +750,33 @@ export default function ShiftManagementPage() {
                     </div>
                   </div>
                 </CardContent>
-                <CardFooter className="bg-slate-50 dark:bg-zinc-900/40 border-t p-4 rounded-b-3xl flex justify-between items-center">
+                <CardFooter className="bg-slate-50 dark:bg-zinc-900/40 border-t p-4 rounded-b-3xl flex justify-between items-center gap-2">
                   <div className="text-xs text-slate-500 font-medium">
-                    Supports Night, Split & Flexi shifts.
+                    Supports Night, Split &amp; Flexi shifts.
                   </div>
-                  <Button
-                    onClick={handleCreateShift}
-                    disabled={submitting}
-                    className="bg-[#f87941] hover:bg-[#e06634] text-white font-extrabold text-xs h-11 px-6 rounded-2xl flex items-center gap-2 shadow-lg shadow-[#f87941]/20"
-                  >
-                    {submitting ? <RefreshCw className="h-4 w-4 animate-spin" /> : <SendHorizontal className="h-4 w-4" />}
-                    Create Shift
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    {editingShiftId && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          setEditingShiftId(null);
+                          setShiftName('');
+                        }}
+                        className="rounded-2xl text-xs font-bold h-11 px-4"
+                      >
+                        Cancel
+                      </Button>
+                    )}
+                    <Button
+                      onClick={handleCreateShift}
+                      disabled={submitting}
+                      className="bg-[#f87941] hover:bg-[#e06634] text-white font-extrabold text-xs h-11 px-6 rounded-2xl flex items-center gap-2 shadow-lg shadow-[#f87941]/20"
+                    >
+                      {submitting ? <RefreshCw className="h-4 w-4 animate-spin" /> : <SendHorizontal className="h-4 w-4" />}
+                      {editingShiftId ? 'Update Shift' : 'Create Shift'}
+                    </Button>
+                  </div>
                 </CardFooter>
               </Card>
             </div>
@@ -640,6 +800,7 @@ export default function ShiftManagementPage() {
                           <th className="p-4">Work Hours</th>
                           <th className="p-4">Break</th>
                           <th className="p-4">Differential Pay</th>
+                          <th className="p-4 text-right pr-6">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-zinc-850">
@@ -667,6 +828,17 @@ export default function ShiftManagementPage() {
                             <td className="p-4 font-mono font-black text-purple-600">
                               {s.differential_pay_percentage > 0 ? `+${s.differential_pay_percentage}% Pay` : 'Standard'}
                             </td>
+
+                            <td className="p-4 text-right pr-6">
+                              <div className="flex items-center justify-end gap-1">
+                                <Button variant="ghost" size="sm" onClick={() => handleEditShift(s)} className="h-7 px-2">
+                                  <Pencil className="h-3.5 w-3.5 text-slate-500" />
+                                </Button>
+                                <Button variant="ghost" size="sm" onClick={() => handleDeleteShift(s.id)} className="h-7 px-2">
+                                  <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                                </Button>
+                              </div>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -689,10 +861,13 @@ export default function ShiftManagementPage() {
         {/* ========================================================================= */}
         <TabsContent value="swaps" className="space-y-6 m-0">
           <Card className="rounded-3xl border-slate-200 dark:border-zinc-800 shadow-md">
-            <CardHeader className="pb-3 border-b">
+            <CardHeader className="pb-3 border-b flex flex-row items-center justify-between gap-2">
               <CardTitle className="text-base font-black flex items-center gap-2">
-                <ArrowRightLeft className="h-4.5 w-4.5 text-[#f87941]" /> Peer-to-Peer Shift Swap & Request Pipeline
+                <ArrowRightLeft className="h-4.5 w-4.5 text-[#f87941]" /> Peer-to-Peer Shift Swap &amp; Request Pipeline
               </CardTitle>
+              <Button size="sm" onClick={() => setShowSwapDialog(true)} className="bg-[#f87941] hover:bg-[#e06634] text-white text-xs font-bold rounded-xl h-8">
+                <Plus className="h-3.5 w-3.5 mr-1" /> New Swap Request
+              </Button>
             </CardHeader>
             <CardContent className="p-0 overflow-x-auto">
               {shiftSwaps.length > 0 ? (
@@ -778,7 +953,9 @@ export default function ShiftManagementPage() {
               </CardHeader>
               <CardContent className="pt-4 space-y-2 text-xs font-semibold">
                 <div className="text-slate-500">Enforces mandatory 11-hour rest periods between consecutive shifts and max 48-hour weekly work caps.</div>
-                <Badge className="bg-emerald-500/10 text-emerald-600 border-none font-bold text-[10px]">100% Compliant</Badge>
+                <Badge className={`${utilizationMetrics.restGapViolations === 0 ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'} border-none font-bold text-[10px]`}>
+                  {utilizationMetrics.labourLawComplianceScore}
+                </Badge>
               </CardContent>
             </Card>
 
@@ -790,7 +967,7 @@ export default function ShiftManagementPage() {
               </CardHeader>
               <CardContent className="pt-4 space-y-2 text-xs font-semibold">
                 <div className="text-slate-500">Calculates night shift differential allowance (+15%) for hours worked between 22:00 and 06:00.</div>
-                <div className="font-mono font-black text-purple-600">142 Night Differential Hours Logged</div>
+                <div className="font-mono font-black text-purple-600">{utilizationMetrics.nightShiftDifferentialHours} Night Differential Hours Logged</div>
               </CardContent>
             </Card>
 
@@ -802,8 +979,8 @@ export default function ShiftManagementPage() {
               </CardHeader>
               <CardContent className="pt-4 space-y-3 text-xs font-semibold">
                 <div className="text-slate-500">AI monitors consecutive night shift rotations to prevent employee burnout.</div>
-                <Progress value={92} className="h-2" />
-                <div className="text-[10px] text-emerald-500">Fatigue Index: Optimal (92% Health)</div>
+                <Progress value={utilizationMetrics.fatigueScore} className="h-2" />
+                <div className="text-[10px] text-emerald-500">Fatigue Index: {utilizationMetrics.fatigueScore}% Health</div>
               </CardContent>
             </Card>
 
@@ -876,6 +1053,107 @@ export default function ShiftManagementPage() {
               className="bg-[#f87941] hover:bg-[#e06634] text-white font-bold text-xs rounded-xl"
             >
               Assign Roster
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cell Shift Assignment Dialog */}
+      <Dialog open={!!editingCell} onOpenChange={(open) => !open && setEditingCell(null)}>
+        <DialogContent className="rounded-3xl max-w-md border-slate-200 dark:border-zinc-800">
+          <DialogHeader>
+            <DialogTitle className="text-base font-black">Assign Roster Slot</DialogTitle>
+            <DialogDescription className="text-xs">
+              {editingCell ? `${editingCell.emp.name} — ${editingCell.dateStr}` : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 pt-2">
+            <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+              <Checkbox checked={cellWeeklyOff} onCheckedChange={(val) => setCellWeeklyOff(Boolean(val))} />
+              Mark as Weekly Off
+            </label>
+            {!cellWeeklyOff && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold">Select Shift Template</label>
+                <Select value={cellShiftId} onValueChange={setCellShiftId}>
+                  <SelectTrigger className="rounded-xl text-xs h-10">
+                    <SelectValue placeholder="Select Shift" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {shiftDefs.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.name} ({s.start_time.slice(0, 5)}-{s.end_time.slice(0, 5)})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
+          <DialogFooter className="flex justify-between gap-2">
+            {editingCell?.assignment?.id && (
+              <Button variant="outline" onClick={handleClearCellAssignment} disabled={savingCell} className="rounded-xl text-xs text-rose-600 border-rose-200">
+                Clear Slot
+              </Button>
+            )}
+            <div className="flex gap-2 ml-auto">
+              <Button variant="outline" onClick={() => setEditingCell(null)} className="rounded-xl text-xs">
+                Cancel
+              </Button>
+              <Button onClick={handleSaveCellAssignment} disabled={savingCell} className="bg-[#f87941] hover:bg-[#e06634] text-white rounded-xl text-xs font-bold">
+                {savingCell ? 'Saving...' : 'Save Slot'}
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* New Shift Swap Request Dialog */}
+      <Dialog open={showSwapDialog} onOpenChange={setShowSwapDialog}>
+        <DialogContent className="rounded-3xl max-w-md border-slate-200 dark:border-zinc-800">
+          <DialogHeader>
+            <DialogTitle className="text-base font-black">Request Peer Shift Swap</DialogTitle>
+            <DialogDescription className="text-xs">
+              Select a colleague and swap dates for manager approval.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 pt-2">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold">Colleague *</label>
+              <Select value={swapTargetUserId} onValueChange={setSwapTargetUserId}>
+                <SelectTrigger className="rounded-xl text-xs h-10">
+                  <SelectValue placeholder="Select Employee" />
+                </SelectTrigger>
+                <SelectContent>
+                  {roster.map((emp) => (
+                    <SelectItem key={emp.id} value={emp.id}>
+                      {emp.name} ({emp.department})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-bold">Your Shift Date *</label>
+                <Input type="date" value={swapRequesterDate} onChange={(e) => setSwapRequesterDate(e.target.value)} className="rounded-xl text-xs h-9" />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold">Colleague Date *</label>
+                <Input type="date" value={swapTargetDate} onChange={(e) => setSwapTargetDate(e.target.value)} className="rounded-xl text-xs h-9" />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold">Reason</label>
+              <Textarea value={swapReason} onChange={(e) => setSwapReason(e.target.value)} placeholder="Reason for shift swap..." className="rounded-xl text-xs" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowSwapDialog(false)} className="rounded-xl text-xs">
+              Cancel
+            </Button>
+            <Button onClick={handleCreateSwapRequest} disabled={submittingSwap} className="bg-[#f87941] hover:bg-[#e06634] text-white rounded-xl text-xs font-bold">
+              {submittingSwap ? 'Submitting...' : 'Submit Swap'}
             </Button>
           </DialogFooter>
         </DialogContent>
