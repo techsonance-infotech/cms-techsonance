@@ -288,24 +288,44 @@ export default function HrServiceDeskPage() {
     }
   };
 
-  // AI Copilot Query Simulation
-  const handleAskAiCopilot = () => {
-    if (!aiPrompt.trim()) return;
+  // Real AI Copilot Query via Backend LLM Engine
+  const handleAskAiCopilot = async () => {
+    const trimmed = aiPrompt.trim();
+    if (!trimmed) return;
     setAiThinking(true);
+    setAiResponse(null);
 
-    setTimeout(() => {
-      const matched = kbArticles.find(kb =>
-        aiPrompt.toLowerCase().includes(kb.category.toLowerCase()) ||
-        kb.title.toLowerCase().includes(aiPrompt.toLowerCase())
-      );
+    try {
+      const token = getStoredSessionToken() || localStorage.getItem('session_token');
+      const res = await fetch('/api/hr/service-desk/ai-copilot', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          query: trimmed,
+          kbArticles,
+        }),
+      });
 
-      if (matched) {
-        setAiResponse(`AI HR Copilot Recommendation (${matched.articleNumber}):\n\n${matched.content}\n\n*Reference Policy: ${matched.title}*`);
-      } else {
-        setAiResponse(`AI HR Copilot Recommendation:\n\nFor queries regarding "${aiPrompt}", our standard HR SLA is 24 hours. A ticket has been automatically categorized for your HR Business Partner.`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || data?.error || 'AI HR Copilot request failed');
       }
+
+      const highlightsText =
+        Array.isArray(data.highlights) && data.highlights.length > 0
+          ? `\n\nKey Takeaways:\n${data.highlights.map((h: string) => `• ${h}`).join('\n')}`
+          : '';
+
+      setAiResponse(`${data.answer || 'No response generated.'}${highlightsText}`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to get AI HR Copilot response');
+    } finally {
       setAiThinking(false);
-    }, 800);
+    }
   };
 
   const toggleSelectTicket = (id: string) => {

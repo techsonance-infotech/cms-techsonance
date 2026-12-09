@@ -326,10 +326,11 @@ export class FileStorageService {
     let cloudinaryResult: any;
     try {
       cloudinaryResult = await new Promise((resolve, reject) => {
+        const isRawResource = kind === 'payroll' || ext === 'pdf' || ext === 'xlsx' || ext === 'xls';
         const uploadOptions: any = {
           folder: folderPath,
-          public_id: storedFilename.split('.')[0],
-          resource_type: kind === 'payroll' || ext === 'pdf' || ext === 'xlsx' || ext === 'xls' ? 'raw' : 'auto',
+          public_id: isRawResource ? storedFilename : storedFilename.split('.')[0],
+          resource_type: isRawResource ? 'raw' : 'auto',
           // Public delivery vs backend-authorized signing
           type: accessLevel === 'public' ? 'upload' : 'authenticated',
           // Quality optimizations & auto compression

@@ -5,7 +5,14 @@ import { BadRequestError, ConflictError, NotFoundError } from '@/server/http/err
 import { checkInSchema } from '@/server/validation/attendance';
 import { getCurrentSupabaseActor, getAdminRouteSupabase } from '@/server/supabase/route-helpers';
 import { listSupabaseProfilesByAuthIds } from '@/server/supabase/users';
-import { getPolicyForEmployee, getShiftForEmployee, applyRounding, parseShiftTime } from '@/server/attendance/engine';
+import {
+  getPolicyForEmployee,
+  getShiftForEmployee,
+  applyRounding,
+  parseShiftTime,
+  getLocalAttendanceDate,
+  isWeeklyOffDate,
+} from '@/server/attendance/engine';
 import { detectAttendanceAnomaly } from '@/server/ai/attendance-anomaly';
 import { logAuditAction, publishDomainEvent } from '@/server/events/dispatcher';
 
@@ -72,7 +79,7 @@ export const POST = withApiHandler(async (request, context) => {
   }
 
   const nowDate = new Date();
-  const today = nowDate.toISOString().split('T')[0];
+  const today = getLocalAttendanceDate(nowDate);
   const minuteStart = new Date(nowDate);
   minuteStart.setSeconds(0, 0);
   const minuteEnd = new Date(minuteStart.getTime() + 60_000);
@@ -101,6 +108,23 @@ export const POST = withApiHandler(async (request, context) => {
   const policy = await getPolicyForEmployee(supabase, tenantId, resolved.employeeId);
   const shift = await getShiftForEmployee(supabase, tenantId, resolved.employeeId, today);
 
+  if (shift.shift_type !== 'split') {
+    const { data: existingToday } = await supabase
+      .from('attendance_records')
+      .select('id, time_out')
+      .eq('employee_id', resolved.employeeId)
+      .eq('date', today)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (existingToday) {
+      throw new ConflictError(
+        existingToday.time_out
+          ? 'Attendance already completed for today'
+          : 'Already checked in for today'
+      );
+    }
+  }
+
   const roundedIn = applyRounding(nowDate, policy.rounding_minutes);
   const shiftStart = parseShiftTime(shift.start_time, today);
 
@@ -125,10 +149,14 @@ export const POST = withApiHandler(async (request, context) => {
     timeIn: nowDate.toISOString(),
     locationLatitude: payload.locationLatitude,
     locationLongitude: payload.locationLongitude,
-    officeLatitude: policy.target_assignment?.office_latitude ?? null,
-    officeLongitude: policy.target_assignment?.office_longitude ?? null,
-    geofenceRadiusMeters: policy.target_assignment?.geofence_radius ?? 500,
-    allowedIps: policy.target_assignment?.allowed_ips ?? '',
+    officeLatitude: policy.target_assignment?.geofenceLat
+      ? Number(policy.target_assignment.geofenceLat)
+      : (policy.target_assignment?.office_latitude ?? null),
+    officeLongitude: policy.target_assignment?.geofenceLng
+      ? Number(policy.target_assignment.geofenceLng)
+      : (policy.target_assignment?.office_longitude ?? null),
+    geofenceRadiusMeters: Number(policy.target_assignment?.geofenceRadius ?? policy.target_assignment?.geofence_radius ?? 500),
+    allowedIps: policy.target_assignment?.allowedIps ?? policy.target_assignment?.allowed_ips ?? '',
     clientIp,
     userAgent,
     shiftStart: shift.start_time,
@@ -140,8 +168,7 @@ export const POST = withApiHandler(async (request, context) => {
     violationFlags[aiResult.anomalyType] = aiResult.details;
   }
 
-  const targetDateObj = new Date(today);
-  const isWeekend = targetDateObj.getDay() === 0 || targetDateObj.getDay() === 6;
+  const isWeekend = isWeeklyOffDate(today, policy.weekly_off_days);
 
   // ROUTE TO APPROVAL QUEUE IF WEEKEND OR ANOMALY DETECTED
   if (isWeekend || aiResult.isAnomaly) {

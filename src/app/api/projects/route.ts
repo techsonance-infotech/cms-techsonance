@@ -11,6 +11,81 @@ import {
   resolveAuthUserIdFromLegacyUserId,
 } from '@/server/supabase/route-helpers';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Resolve all project IDs assigned to a non-manager user via project_members or tasks.
+ * Strictly validates UUIDs before querying PostgreSQL UUID columns to avoid 22P02 errors.
+ */
+async function resolveEmployeeProjectIds(
+  supabase: ReturnType<typeof getAdminRouteSupabase>,
+  user: any,
+  tenantId: string,
+  projectIdFilter?: number
+): Promise<number[]> {
+  const candidateUuids: string[] = [];
+  if (typeof user?.providerUserId === 'string' && UUID_REGEX.test(user.providerUserId)) {
+    candidateUuids.push(user.providerUserId);
+  }
+  if (typeof user?.id === 'string' && UUID_REGEX.test(user.id)) {
+    candidateUuids.push(user.id);
+  }
+
+  if (candidateUuids.length === 0 && user) {
+    const legacyId = Number(user.id);
+    if (Number.isInteger(legacyId) && legacyId > 0) {
+      const { data: byLegacy } = await supabase
+        .from('users')
+        .select('id')
+        .eq('legacy_user_id', legacyId)
+        .eq('tenant_id', tenantId)
+        .maybeSingle();
+      if (byLegacy?.id && UUID_REGEX.test(byLegacy.id)) {
+        candidateUuids.push(byLegacy.id);
+      }
+    }
+    if (candidateUuids.length === 0 && user.email) {
+      const { data: byEmail } = await supabase
+        .from('users')
+        .select('id')
+        .eq('email', user.email)
+        .eq('tenant_id', tenantId)
+        .maybeSingle();
+      if (byEmail?.id && UUID_REGEX.test(byEmail.id)) {
+        candidateUuids.push(byEmail.id);
+      }
+    }
+  }
+
+  const uniqueUuids = Array.from(new Set(candidateUuids));
+  if (uniqueUuids.length === 0) return [];
+
+  let memberQuery = supabase
+    .from('project_members')
+    .select('project_id')
+    .eq('tenant_id', tenantId)
+    .in('user_id', uniqueUuids);
+  let taskQuery = supabase
+    .from('tasks')
+    .select('project_id')
+    .eq('tenant_id', tenantId)
+    .in('assigned_to', uniqueUuids);
+
+  if (projectIdFilter !== undefined) {
+    memberQuery = memberQuery.eq('project_id', projectIdFilter);
+    taskQuery = taskQuery.eq('project_id', projectIdFilter);
+  }
+
+  const [memberRowsRes, taskProjectsRes] = await Promise.all([memberQuery, taskQuery]);
+
+  return Array.from(
+    new Set([
+      ...(memberRowsRes.data || []).map((m: any) => Number(m.project_id)),
+      ...(taskProjectsRes.data || []).map((t: any) => Number(t.project_id)),
+    ])
+  ).filter((pId) => Boolean(pId) && !isNaN(pId) && pId > 0);
+}
+
 export const GET = withApiHandler(async (request, context) => {
   // Allow authenticated users to read projects based on their role
   // Admin-like roles can see all projects, employees can see assigned projects
@@ -39,25 +114,8 @@ export const GET = withApiHandler(async (request, context) => {
 
     // Employees can only view projects they are assigned to
     if (!isManagerOrAdmin) {
-      let authUserId = (user as any)?.providerUserId || (typeof (user as any)?.id === 'string' && (user as any).id.includes('-') ? (user as any).id : null);
-      if (!authUserId && user) {
-        const { data: dbUser } = await supabase
-          .from('users')
-          .select('id')
-          .or(`id.eq.${user.id},email.eq.${user.email}`)
-          .maybeSingle();
-        if (dbUser) authUserId = dbUser.id;
-      }
-      const memberConds: string[] = [];
-      if (authUserId) memberConds.push(`user_id.eq.${authUserId}`);
-      if (user?.id && String(user.id) !== String(authUserId)) memberConds.push(`user_id.eq.${user.id}`);
-
-      const [memberCheck, taskCheck] = await Promise.all([
-        memberConds.length > 0 ? supabase.from('project_members').select('id').eq('project_id', Number(id)).eq('tenant_id', tenantId).or(memberConds.join(',')).limit(1) : Promise.resolve({ data: [] }),
-        memberConds.length > 0 ? supabase.from('tasks').select('id').eq('project_id', Number(id)).eq('tenant_id', tenantId).or(memberConds.map(c => c.replace('user_id.', 'assigned_to.')).join(',')).limit(1) : Promise.resolve({ data: [] })
-      ]);
-      const isAssigned = (memberCheck.data && memberCheck.data.length > 0) || (taskCheck.data && taskCheck.data.length > 0);
-      if (!isAssigned) {
+      const assignedIds = await resolveEmployeeProjectIds(supabase, user, tenantId, Number(id));
+      if (assignedIds.length === 0) {
         throw new NotFoundError('Project not found or not assigned to user');
       }
     }
@@ -95,32 +153,7 @@ export const GET = withApiHandler(async (request, context) => {
 
   // For regular employees: restrict query to only assigned projects
   if (!isManagerOrAdmin) {
-    let authUserId = (user as any)?.providerUserId || (typeof (user as any)?.id === 'string' && (user as any).id.includes('-') ? (user as any).id : null);
-    if (!authUserId && user) {
-      const { data: dbUser } = await supabase
-        .from('users')
-        .select('id')
-        .or(`id.eq.${user.id},email.eq.${user.email}`)
-        .maybeSingle();
-      if (dbUser) authUserId = dbUser.id;
-    }
-    const memberConds: string[] = [];
-    if (authUserId) memberConds.push(`user_id.eq.${authUserId}`);
-    if (user?.id && String(user.id) !== String(authUserId)) memberConds.push(`user_id.eq.${user.id}`);
-
-    const [memberRowsRes, taskProjectsRes] = await Promise.all([
-      memberConds.length > 0 
-        ? supabase.from('project_members').select('project_id').eq('tenant_id', tenantId).or(memberConds.join(','))
-        : Promise.resolve({ data: [] }),
-      memberConds.length > 0
-        ? supabase.from('tasks').select('project_id').eq('tenant_id', tenantId).or(memberConds.map(c => c.replace('user_id.', 'assigned_to.')).join(','))
-        : Promise.resolve({ data: [] })
-    ]);
-
-    const assignedProjectIds = Array.from(new Set([
-      ...(memberRowsRes.data || []).map((m: any) => Number(m.project_id)),
-      ...(taskProjectsRes.data || []).map((t: any) => Number(t.project_id))
-    ])).filter(pId => Boolean(pId) && !isNaN(pId));
+    const assignedProjectIds = await resolveEmployeeProjectIds(supabase, user, tenantId);
 
     if (assignedProjectIds.length === 0) {
       return NextResponse.json({

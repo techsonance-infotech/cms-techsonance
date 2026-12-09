@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import Image from 'next/image';
 import {
@@ -50,6 +50,7 @@ import {
   BadgeCheck,
   BarChart3,
   UserPlus,
+  UserX,
   Laptop,
   ListTodo,
   Trash2,
@@ -68,6 +69,7 @@ import {
   Bot,
   Zap,
   RefreshCw,
+  Loader2,
 } from 'lucide-react';
 import { User } from '@/lib/auth';
 import { getStoredSessionToken } from '@/lib/client-session';
@@ -95,6 +97,9 @@ const normalizeRole = (roleStr?: string): string => {
   }
   if (role === 'manager') {
     return 'project_manager';
+  }
+  if (role === 'gate_security' || role === 'gatesecurity' || role === 'security_guard' || role === 'security_officer') {
+    return 'security';
   }
   return role;
 };
@@ -204,7 +209,7 @@ const categories: NavCategory[] = [
       { name: 'Add Employee', href: '/dashboard/employees/new', icon: UserPlus, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
       { name: 'Employee Movement', href: '/dashboard/employees/movement', icon: ArrowRightLeft, roles: ['admin', 'project_manager', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
       { name: 'Onboarding Center', href: '/dashboard/employees/onboarding', icon: ListTodo, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
-      { name: 'Offboarding Center', href: '/dashboard/employees/offboarding', icon: Trash2, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
+      { name: 'Offboarding Center', href: '/dashboard/employees/offboarding', icon: Trash2, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner'] },
       { name: 'Employee Documents', href: '/dashboard/employees/documents', icon: FileText, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
       { name: 'Employee Assets', href: '/dashboard/employees/assets', icon: Laptop, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
       { name: 'Reviews & Appraisals', href: '/dashboard/employees/reviews', icon: Star, roles: ['admin', 'project_manager', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
@@ -247,15 +252,23 @@ const categories: NavCategory[] = [
     icon: BadgeCheck,
     items: [
       { name: 'Operations Dashboard', href: '/dashboard/hr-operations', icon: BarChart3, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
-      { name: 'HR Service Desk', href: '/dashboard/hr-service-desk', icon: HelpCircle, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
-      { name: 'Employee Request Center', href: '/dashboard/employees/requests', icon: MessageSquare, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee'] },
-      { name: 'Company Announcements', href: '/dashboard/employees/broadcast', icon: Inbox, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
       { name: 'Document Vault', href: '/dashboard/employees/documents', icon: FileText, roles: ['admin', 'super_admin', 'superadmin', 'owner', 'ceo', 'cto', 'business_owner', 'hr_manager', 'project_manager', 'management', 'developer', 'employee', 'intern'] },
+      { name: 'Company Announcements', href: '/dashboard/employees/broadcast', icon: Inbox, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
+      { name: 'Employee Request Center', href: '/dashboard/employees/requests', icon: MessageSquare, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee'] },
+      { name: 'HR Service Desk', href: '/dashboard/hr-service-desk', icon: HelpCircle, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
+      { name: 'Visitor Passes', href: '/dashboard/visitors', icon: QrCode, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
       { name: 'Asset Tracker', href: '/dashboard/employees/assets', icon: Laptop, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
+      { name: 'Gate Security', href: '/dashboard/gate-security', icon: ShieldCheck, roles: ['admin', 'hr_manager', 'ceo', 'cto', 'business_owner', 'security'] }
+    ]
+  },
+  {
+    name: 'More & Resources',
+    icon: Layers,
+    items: [
       { name: 'Training & Skills', href: '/dashboard/employees/training', icon: GraduationCap, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
       { name: 'Wellness Operations', href: '/dashboard/employees/wellness', icon: HeartHandshake, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
-      { name: 'Visitor Passes', href: '/dashboard/visitors', icon: QrCode, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner'] },
-      { name: 'Knowledge Base & SOPs', href: '/dashboard/knowledge-base', icon: BookOpen, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] }
+      { name: 'Knowledge Base & SOPs', href: '/dashboard/knowledge-base', icon: BookOpen, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
+      { name: 'Resignation & Exit', href: '/dashboard/employees/resignation', icon: UserX, roles: ['admin', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] }
     ]
   },
   {
@@ -281,12 +294,12 @@ const categories: NavCategory[] = [
       { name: 'Invoices & Billing', href: '/dashboard/finance/invoices', icon: Receipt, roles: ['admin', 'accountant', 'project_manager', 'ceo', 'cto', 'business_owner'] },
 
       { name: 'Payroll & Salary', href: '/dashboard/payroll', icon: Wallet, roles: ['admin', 'accountant', 'hr_manager', 'ceo', 'cto', 'business_owner'] },
+      { name: 'My Salary & Payslips', href: '/dashboard/employees/salary', icon: Wallet, roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
       { name: 'Reimbursements', href: '/dashboard/reimbursements', icon: Receipt, roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
-      { name: 'Expenses', href: '/dashboard/reimbursements?tab=expenses', icon: IndianRupee, roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
+      { name: 'Expenses', href: '/dashboard/reimbursements?tab=expenses', icon: IndianRupee, roles: ['admin', 'project_manager', 'hr_manager', 'accountant', 'ceo', 'cto', 'business_owner'] },
       { name: 'Project Financials', href: '/dashboard/projects/financials', icon: IndianRupee, roles: ['admin', 'project_manager', 'accountant', 'ceo', 'cto', 'business_owner'] },
       { name: 'Procurement & Purchase', href: '/dashboard/procurement', icon: ShoppingCart, roles: ['admin', 'accountant', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner'] },
       { name: 'Vendor Directory', href: '/dashboard/procurement/vendors', icon: Users, roles: ['admin', 'accountant', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner'] },
-      { name: 'Travel Management', href: '/dashboard/travel', icon: Plane, roles: ['admin', 'accountant', 'hr_manager', 'project_manager', 'ceo', 'cto', 'business_owner', 'developer', 'employee', 'intern'] },
       { name: 'Financial Reports', href: '/dashboard/finance/executive', icon: TrendingUp, roles: ['admin', 'accountant', 'hr_manager', 'ceo', 'cto', 'business_owner'] }
     ]
   },
@@ -375,11 +388,17 @@ const getModuleByCategoryName = (name: string): string => {
 };
 
 export function DashboardSidebar({ user, isMobile = false, onClose, companyName: propsCompanyName, logoUrl: propsLogoUrl }: DashboardSidebarProps) {
+  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const normalizedRole = normalizeRole(user.role);
 
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({});
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingHref(null);
+  }, [pathname, searchParams]);
   const [companyName, setCompanyName] = useState(propsCompanyName || 'TechSonance InfoTech');
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [displayLogo, setDisplayLogo] = useState<string | null>(propsLogoUrl || null);
@@ -527,7 +546,7 @@ export function DashboardSidebar({ user, isMobile = false, onClose, companyName:
                 onError={() => setLogoImgError(true)}
               />
             ) : (
-              <Image src="/logo-icon.png" alt={companyName || "TechSonance"} fill className="object-contain p-1.5" />
+              <Building2 className="h-5 w-5 text-[#F87941]" />
             )}
           </div>
           {!activeCollapsed && (
@@ -538,7 +557,24 @@ export function DashboardSidebar({ user, isMobile = false, onClose, companyName:
         </div>
 
         <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-1 scrollbar-thin scrollbar-thumb-sidebar-border">
-          {categories.map((cat) => {
+          {(
+            ['employee', 'developer', 'intern'].includes(normalizedRole)
+              ? [...categories].sort((a, b) => {
+                  const priority = [
+                    'Dashboard',
+                    'Time & Attendance',
+                    'Projects & Delivery',
+                    'Finance',
+                    'HR Operations',
+                    'Workforce Hub',
+                    'More & Resources',
+                  ];
+                  const idxA = priority.indexOf(a.name);
+                  const idxB = priority.indexOf(b.name);
+                  return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
+                })
+              : categories
+          ).map((cat) => {
             const catRoles = cat.roles || [];
             const isSingleton = cat.isSingleton;
 
@@ -587,16 +623,26 @@ export function DashboardSidebar({ user, isMobile = false, onClose, companyName:
                 <div key={cat.name} className="w-full">
                   <Link
                     href={cat.href || '#'}
-                    onClick={() => isMobile && onClose?.()}
+                    onMouseEnter={() => cat.href && router.prefetch(cat.href)}
+                    onClick={() => {
+                      if (cat.href && !isActive) {
+                        setPendingHref(cat.href);
+                        if (typeof window !== 'undefined') {
+                          window.dispatchEvent(new CustomEvent('dashboard:nav-start', { detail: { href: cat.href } }));
+                        }
+                      }
+                      if (isMobile) onClose?.();
+                    }}
                     className={cn(
                       'flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition-all duration-150',
-                      isActive
+                      isActive || pendingHref === cat.href
                         ? 'bg-[#F87941] text-white font-semibold shadow-sm'
                         : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-primary-foreground'
                     )}
                   >
-                    <Icon className={cn('h-4 w-4 shrink-0', isActive ? 'text-white' : 'text-sidebar-foreground/70')} />
+                    <Icon className={cn('h-4 w-4 shrink-0', isActive || pendingHref === cat.href ? 'text-white' : 'text-sidebar-foreground/70')} />
                     <span className="truncate whitespace-nowrap">{cat.name}</span>
+                    {pendingHref === cat.href && <Loader2 className="h-3.5 w-3.5 animate-spin ml-auto shrink-0" />}
                   </Link>
                 </div>
               );
@@ -723,16 +769,26 @@ export function DashboardSidebar({ user, isMobile = false, onClose, companyName:
                         <li key={item.name}>
                           <Link
                             href={item.href}
-                            onClick={() => isMobile && onClose?.()}
+                            onMouseEnter={() => router.prefetch(item.href)}
+                            onClick={() => {
+                              if (!isActive) {
+                                setPendingHref(item.href);
+                                if (typeof window !== 'undefined') {
+                                  window.dispatchEvent(new CustomEvent('dashboard:nav-start', { detail: { href: item.href } }));
+                                }
+                              }
+                              if (isMobile) onClose?.();
+                            }}
                             className={cn(
                               'flex items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition-all duration-150',
-                              isActive
+                              isActive || pendingHref === item.href
                                 ? 'bg-sidebar-primary text-sidebar-primary-foreground font-semibold'
                                 : 'text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-primary-foreground'
                             )}
                           >
-                            <ItemIcon className={cn('h-4 w-4 shrink-0', isActive ? 'text-sidebar-primary-foreground' : 'text-sidebar-foreground/50')} />
+                            <ItemIcon className={cn('h-4 w-4 shrink-0', isActive || pendingHref === item.href ? 'text-sidebar-primary-foreground' : 'text-sidebar-foreground/50')} />
                             <span className="truncate whitespace-nowrap">{item.name}</span>
+                            {pendingHref === item.href && <Loader2 className="h-3.5 w-3.5 animate-spin ml-auto shrink-0" />}
                           </Link>
                         </li>
                       );

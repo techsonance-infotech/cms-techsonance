@@ -4,11 +4,51 @@ import { BadRequestError, NotFoundError } from '@/server/http/errors';
 import { getAdminRouteSupabase, getCurrentSupabaseActor, resolveTenantId } from '@/server/supabase/route-helpers';
 import { attendancePolicySchema } from '@/server/validation/attendance-admin';
 import { logAuditAction, publishDomainEvent } from '@/server/events/dispatcher';
+import { getLocalAttendanceDate } from '@/server/attendance/engine';
 
 export const GET = withApiHandler(async (request, context) => {
   const supabase = getAdminRouteSupabase();
   const tenantId = await resolveTenantId(context, supabase);
   if (!tenantId) throw new BadRequestError('Tenant info required');
+
+  const meta = new URL(request.url).searchParams.get('meta');
+  if (meta === 'options') {
+    const { data: empRows } = await supabase
+      .from('employees')
+      .select('*')
+      .eq('tenant_id', tenantId);
+
+    const branchSet = new Set<string>();
+    const deptSet = new Set<string>();
+    const gradeSet = new Set<string>();
+
+    for (const row of empRows || []) {
+      const branchVal = row.branch ?? row.work_location ?? row.location ?? row.office_location;
+      if (typeof branchVal === 'string' && branchVal.trim()) branchSet.add(branchVal.trim());
+      if (typeof row.department === 'string' && row.department.trim()) deptSet.add(row.department.trim());
+      const gradeVal = row.grade ?? row.designation;
+      if (typeof gradeVal === 'string' && gradeVal.trim()) gradeSet.add(gradeVal.trim());
+      if (typeof row.designation === 'string' && row.designation.trim()) gradeSet.add(row.designation.trim());
+    }
+
+    try {
+      const { data: deptRows } = await supabase
+        .from('departments')
+        .select('name')
+        .eq('tenant_id', tenantId);
+      for (const d of deptRows || []) {
+        if (typeof d.name === 'string' && d.name.trim()) deptSet.add(d.name.trim());
+      }
+    } catch {
+      // Optional table
+    }
+
+    return NextResponse.json({
+      branches: Array.from(branchSet).sort((a, b) => a.localeCompare(b)),
+      departments: Array.from(deptSet).sort((a, b) => a.localeCompare(b)),
+      grades: Array.from(gradeSet).sort((a, b) => a.localeCompare(b)),
+    });
+  }
 
   let { data: policies, error } = await supabase
     .from('attendance_policies')
@@ -29,7 +69,7 @@ export const GET = withApiHandler(async (request, context) => {
       min_hours_full_day: 8.0,
       grace_period_late_minutes: 15,
       grace_period_early_exit_minutes: 15,
-      is_flexible: false,
+      is_flexible: true,
       rounding_minutes: 0,
       auto_mark_absence: true,
       unpaid_break_duration_minutes: 60,
@@ -48,8 +88,8 @@ export const GET = withApiHandler(async (request, context) => {
         maxLateWarnings: '3',
         versions: [{
           version: 1,
-          effectiveDate: new Date().toISOString().split('T')[0],
-          changeSummary: 'Default corporate baseline policy'
+          effectiveDate: getLocalAttendanceDate(),
+          changeSummary: 'Default corporate baseline policy (Hours-Only)'
         }]
       }
     };

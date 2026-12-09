@@ -39,6 +39,10 @@ export default function OffboardingCenterPage() {
   const [eventsQueue, setEventsQueue] = useState<any[]>([]);
   const [activeStage, setActiveStage] = useState<string>('Separation Request');
   const [workflowTab, setWorkflowTab] = useState<'stages' | 'drafts' | 'audits' | 'events'>('stages');
+  const [viewMode, setViewMode] = useState<'simple' | 'advanced'>('simple');
+  const [simpleStep, setSimpleStep] = useState<1 | 2 | 3 | 4>(1);
+  const [savingWorkflow, setSavingWorkflow] = useState(false);
+  const [workflowSummaryMap, setWorkflowSummaryMap] = useState<Record<number, { status: string; current_stage: string }>>({});
 
   const [loading, setLoading] = useState(true);
   const [newChecklistName, setNewChecklistName] = useState('');
@@ -96,7 +100,30 @@ export default function OffboardingCenterPage() {
 
   useEffect(() => {
     fetchData();
+    fetchWorkflowSummaries();
   }, []);
+
+  const fetchWorkflowSummaries = async () => {
+    try {
+      const token = getStoredSessionToken();
+      const res = await fetch('/api/offboarding/workflow?list=summary', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const map: Record<number, { status: string; current_stage: string }> = {};
+        for (const w of json.workflows || []) {
+          map[Number(w.employee_id)] = {
+            status: String(w.status || 'draft'),
+            current_stage: String(w.current_stage || 'Separation Request')
+          };
+        }
+        setWorkflowSummaryMap(map);
+      }
+    } catch {
+      // Non-blocking
+    }
+  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -338,7 +365,8 @@ export default function OffboardingCenterPage() {
   };
 
   const saveWorkflowDraft = async (updates: any = {}, showToast = true) => {
-    if (!workflowInstance) return;
+    if (!workflowInstance || savingWorkflow) return;
+    setSavingWorkflow(true);
     try {
       const token = getStoredSessionToken();
       const draft = {
@@ -365,11 +393,14 @@ export default function OffboardingCenterPage() {
       }
     } catch {
       toast.error('Failed to save offboarding parameters');
+    } finally {
+      setSavingWorkflow(false);
     }
   };
 
   const advanceStage = async (nextStage: string, status: string = 'active', actionMsg = 'Stage Transitioned') => {
-    if (!workflowInstance) return;
+    if (!workflowInstance || savingWorkflow) return;
+    setSavingWorkflow(true);
     try {
       const token = getStoredSessionToken();
       const draft = {
@@ -408,6 +439,8 @@ export default function OffboardingCenterPage() {
       }
     } catch {
       toast.error('Connection error');
+    } finally {
+      setSavingWorkflow(false);
     }
   };
 
@@ -416,29 +449,58 @@ export default function OffboardingCenterPage() {
     const prevIndex = OFFBOARDING_STAGES.indexOf(activeStage) - 1;
     if (prevIndex < 0) return;
     const rollbackStage = OFFBOARDING_STAGES[prevIndex];
-    await advanceStage(rollbackStage, 'under_review', `Rollback transition triggered from ${activeStage} to ${rollbackStage}`);
+    const itDeprovIndex = OFFBOARDING_STAGES.indexOf('IT Deprovisioning');
+    if (prevIndex < itDeprovIndex) {
+      setDeactivateLogs([]);
+      if (selectedEmployee) {
+        setEmployees((prev) =>
+          prev.map((e) => (e.id === selectedEmployee.id ? { ...e, status: 'active' } : e))
+        );
+        setSelectedEmployee((prev: any) => (prev ? { ...prev, status: 'active' } : prev));
+      }
+    }
+    await advanceStage(rollbackStage, 'in_progress', `Rollback transition triggered from ${activeStage} to ${rollbackStage}`);
+    fetchWorkflowSummaries();
   };
 
-  // Mock accounts lockout procedure
-  const handleLockoutSystems = () => {
+  // Real CMS access revocation (deactivates employee, user login, and NFC tags)
+  const handleLockoutSystems = async () => {
+    if (!selectedEmployee) {
+      toast.error('Please select an employee first');
+      return;
+    }
     setLockoutActive(true);
-    setDeactivateLogs(['[SSO Lockout] Starting IT account deactivation procedures...']);
-    setTimeout(() => {
-      setDeactivateLogs(prev => [...prev, `[G-Suite] Locked mailbox ${selectedEmployee?.officeEmail || selectedEmployee?.email}`]);
-    }, 500);
-    setTimeout(() => {
-      setDeactivateLogs(prev => [...prev, '[Slack] Suspended active sessions and deactivated workspace access']);
-    }, 1000);
-    setTimeout(() => {
-      setDeactivateLogs(prev => [...prev, '[AWS / GitHub] Blocked developer IAM policy credentials']);
-    }, 1500);
-    setTimeout(() => {
-      setDeactivateLogs(prev => [...prev, '[Access Badge] Deauthorized active biometric access cards']);
-    }, 2000);
-    setTimeout(() => {
-      setDeactivateLogs(prev => [...prev, '✅ Deprovisioning complete! All accounts safely disabled.']);
+    setDeactivateLogs(['[CMS Revocation] Revoking CMS login, employee status, and NFC badges...']);
+    try {
+      const token = getStoredSessionToken();
+      const res = await fetch('/api/offboarding/revoke-access', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          employeeId: selectedEmployee.id,
+          workflowId: workflowInstance?.id ?? null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'Failed to revoke CMS access');
+      }
+      setDeactivateLogs(Array.isArray(json.logs) ? json.logs : ['✅ CMS access revocation complete.']);
+      toast.success('CMS login, employee status, and NFC tags deactivated');
+      setEmployees((prev) =>
+        prev.map((e) => (e.id === selectedEmployee.id ? { ...e, status: 'inactive' } : e))
+      );
+      setSelectedEmployee((prev: any) => (prev ? { ...prev, status: 'inactive' } : prev));
+      fetchWorkflowSummaries();
+    } catch (err: any) {
+      setDeactivateLogs((prev) => [...prev, `❌ Error: ${err.message || 'Revocation failed'}`]);
+      toast.error(err.message || 'Failed to revoke access');
+    } finally {
       setLockoutActive(false);
-    }, 2500);
+    }
   };
 
   // Clear Event Logs queue
@@ -469,6 +531,104 @@ export default function OffboardingCenterPage() {
   const gratuity = Number(ffGratuity) || 0;
   const deductions = Number(ffDeductions) || 0;
   const netSettlement = basic + notice + leave + gratuity - deductions;
+
+  const handlePrintRelievingLetter = () => {
+    if (!selectedEmployee) {
+      toast.error('Please select an employee first');
+      return;
+    }
+    const empName = `${selectedEmployee.firstName || ''} ${selectedEmployee.lastName || ''}`.trim() || 'Employee';
+    const designation = selectedEmployee.designation || 'Employee';
+    const doj = selectedEmployee.dateOfJoining
+      ? new Date(selectedEmployee.dateOfJoining).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : '[Joining Date]';
+    const lwd = lastWorkingDay
+      ? new Date(`${lastWorkingDay}T12:00:00Z`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : '[Last Working Day]';
+    const issuedDate = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    const signatory = hrSignatory || 'HR Director Office';
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Experience & Relieving Letter - ${empName}</title>
+  <style>
+    body { font-family: Georgia, 'Times New Roman', serif; margin: 48px; color: #0f172a; line-height: 1.7; }
+    .header { text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 14px; margin-bottom: 28px; }
+    .company { font-size: 22px; font-weight: 800; letter-spacing: 3px; text-transform: uppercase; margin: 0; }
+    .sub { font-family: Arial, sans-serif; font-size: 11px; color: #64748b; margin-top: 4px; }
+    .title { text-align: center; font-size: 15px; font-weight: 700; text-transform: uppercase; text-decoration: underline; letter-spacing: 1.5px; margin: 28px 0; }
+    .meta { font-family: Arial, sans-serif; font-size: 12px; color: #475569; margin-bottom: 20px; display: flex; justify-content: space-between; }
+    .sig-row { margin-top: 72px; display: flex; justify-content: space-between; align-items: flex-end; font-family: Arial, sans-serif; font-size: 12px; }
+    .sig-line { border-top: 1px solid #334155; padding-top: 6px; width: 200px; font-weight: 700; }
+    @media print { body { margin: 24px; } }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <p class="company">TECHSONANCE CMS</p>
+    <div class="sub">Corporate Headquarters • Human Resources & Operations</div>
+  </div>
+  <div class="meta">
+    <span>Ref: REL/${selectedEmployee.employeeId || selectedEmployee.id}</span>
+    <span>Date: ${issuedDate}</span>
+  </div>
+  <div class="title">TO WHOMSOEVER IT MAY CONCERN</div>
+  <p>This is to certify that <strong>${empName}</strong> (Employee ID: <strong>${selectedEmployee.employeeId || selectedEmployee.id}</strong>) was employed with our organization as a <strong>${designation}</strong> from <strong>${doj}</strong> to <strong>${lwd}</strong>.</p>
+  <p>They have been relieved from their duties effective close of business on <strong>${lwd}</strong> after completing all required handover, asset recovery, and clearance formalities.</p>
+  <p>During their tenure with us, we found them to be diligent, professional, and sincere in their responsibilities. We wish them every success in their future endeavors.</p>
+  <div class="sig-row">
+    <div>
+      <div class="sig-line">Authorized Signatory</div>
+      <div style="color:#64748b;margin-top:2px;">${signatory}</div>
+    </div>
+    <div style="color:#64748b;">Issued on ${issuedDate}</div>
+  </div>
+  <script>window.onload = function() { window.print(); };</script>
+</body>
+</html>`;
+
+    const printWin = window.open('', '_blank', 'width=850,height=900');
+    if (!printWin) {
+      toast.error('Popup blocked! Please allow popups for this site to print the letter.');
+      return;
+    }
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+  };
+
+  const handleAutoCalculateFF = () => {
+    if (!selectedEmployee) return;
+    const monthlySalary = Number(
+      selectedEmployee.salary ||
+        (Number(selectedEmployee.ctc || 0) > 0 ? Number(selectedEmployee.ctc) / 12 : 0)
+    );
+    if (!monthlySalary || monthlySalary <= 0) {
+      toast.error('No salary or CTC found on this employee record');
+      return;
+    }
+
+    const refDate = lastWorkingDay ? new Date(`${lastWorkingDay}T12:00:00Z`) : new Date();
+    const daysInMonth = new Date(refDate.getUTCFullYear(), refDate.getUTCMonth() + 1, 0).getUTCDate();
+    const workedDays = lastWorkingDay ? Math.min(daysInMonth, refDate.getUTCDate()) : daysInMonth;
+    const proRataBasic = Math.round((monthlySalary * workedDays) / daysInMonth);
+
+    let computedGratuity = 0;
+    const dojStr = selectedEmployee.dateOfJoining || selectedEmployee.date_of_joining;
+    if (dojStr) {
+      const doj = new Date(dojStr);
+      const tenureYears = (refDate.getTime() - doj.getTime()) / (365.25 * 86400000);
+      if (tenureYears >= 5) {
+        computedGratuity = Math.round((15 * monthlySalary * Math.floor(tenureYears)) / 26);
+      }
+    }
+
+    setFfBasicSalary(String(proRataBasic));
+    setFfGratuity(String(computedGratuity));
+    toast.success(`Auto-calculated pro-rata salary (${workedDays}/${daysInMonth} days) & gratuity`);
+  };
 
   // Filter assets currently assigned to selected employee
   const employeeAssets = assets.filter(a => a.status === 'assigned' || a.notes?.toLowerCase()?.includes(selectedEmployee?.firstName?.toLowerCase()));
@@ -660,27 +820,48 @@ export default function OffboardingCenterPage() {
               <CardDescription>Initiate exits and clear corporate departments checklist workflows.</CardDescription>
             </CardHeader>
             <CardContent className="pt-6">
-              {/* Employee horizontal list */}
+              {/* Employee horizontal list (Active Resignations sorted first) */}
               <div className="flex gap-3 overflow-x-auto pb-4 scrollbar-thin">
-                {employees.map((emp) => (
+                {[...employees]
+                  .sort((a, b) => {
+                    const stA = workflowSummaryMap[Number(a.id)]?.status;
+                    const stB = workflowSummaryMap[Number(b.id)]?.status;
+                    const rank = (s?: string) => (s === 'in_progress' || s === 'active' ? 0 : s === 'completed' ? 2 : 1);
+                    return rank(stA) - rank(stB);
+                  })
+                  .map((emp) => {
+                    const wfSummary = workflowSummaryMap[Number(emp.id)];
+                    const isActiveExit = wfSummary?.status === 'in_progress' || wfSummary?.status === 'active';
+                    const isCompletedExit = wfSummary?.status === 'completed';
+                    return (
                   <div
                     key={emp.id}
                     onClick={() => handleEmployeeSelect(emp)}
-                    className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer min-w-[200px] max-w-[240px] flex-shrink-0 transition-all ${
+                    className={`min-w-[200px] p-3 rounded-xl border cursor-pointer transition-all shrink-0 ${
                       selectedEmployee?.id === emp.id
-                        ? 'border-[#f87941] bg-[#f87941]/5 shadow-sm'
-                        : 'border-slate-100 hover:bg-slate-50 dark:border-zinc-800/60 dark:hover:bg-zinc-900/40'
+                        ? 'border-[#f87941] bg-[#f87941]/5 ring-1 ring-[#f87941]/30'
+                        : isActiveExit
+                        ? 'border-amber-400/60 bg-amber-500/5 hover:border-[#f87941]/60'
+                        : 'border-slate-200 dark:border-zinc-800 hover:border-slate-300'
                     }`}
                   >
-                    <div className="h-10 w-10 rounded-xl bg-[#f87941]/10 border border-[#f87941]/20 flex items-center justify-center font-bold text-[#f87941]">
-                      {emp.firstName?.[0]}{emp.lastName?.[0]}
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-bold text-xs truncate">{emp.firstName} {emp.lastName}</p>
+                      {isActiveExit && (
+                        <Badge className="bg-amber-500/15 text-amber-600 border-none text-[9px] px-1.5 py-0">
+                          Resigned
+                        </Badge>
+                      )}
+                      {isCompletedExit && (
+                        <Badge className="bg-emerald-500/15 text-emerald-600 border-none text-[9px] px-1.5 py-0">
+                          Completed
+                        </Badge>
+                      )}
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-sm text-slate-800 dark:text-slate-200 truncate">{emp.firstName} {emp.lastName}</p>
-                      <p className="text-[11px] text-muted-foreground truncate">{emp.designation || 'Exiting Employee'}</p>
-                    </div>
+                    <p className="text-[10px] text-muted-foreground truncate mt-0.5">{emp.designation || emp.department || 'Employee'}</p>
                   </div>
-                ))}
+                    );
+                  })}
               </div>
 
               {selectedEmployee ? (
@@ -700,14 +881,304 @@ export default function OffboardingCenterPage() {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <Button variant="outline" size="sm" onClick={triggerAuditRollback} disabled={activeStage === 'Separation Request'} className="text-slate-500 hover:text-[#f87941] text-xs flex items-center gap-1">
-                        <Undo2 className="h-3.5 w-3.5" />
-                        Rollback Stage
-                      </Button>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="inline-flex rounded-xl border border-slate-200 dark:border-zinc-800 p-0.5 bg-slate-100/80 dark:bg-zinc-900">
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('simple')}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+                            viewMode === 'simple'
+                              ? 'bg-[#f87941] text-white shadow-xs'
+                              : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          Simple 4-Step
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('advanced')}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+                            viewMode === 'advanced'
+                              ? 'bg-[#f87941] text-white shadow-xs'
+                              : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          Advanced (11 Stages)
+                        </button>
+                      </div>
+                      {viewMode === 'advanced' && (
+                        <Button variant="outline" size="sm" onClick={triggerAuditRollback} disabled={savingWorkflow || activeStage === 'Separation Request'} className="text-slate-500 hover:text-[#f87941] text-xs flex items-center gap-1">
+                          <Undo2 className="h-3.5 w-3.5" />
+                          {savingWorkflow ? 'Rolling back...' : 'Rollback Stage'}
+                        </Button>
+                      )}
                     </div>
                   </div>
 
+                  {viewMode === 'simple' ? (
+                    <div className="space-y-5">
+                      {/* 4-Step Guided Bar */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {[
+                          { step: 1 as const, label: '1. Resignation & Approval' },
+                          { step: 2 as const, label: '2. Handover & Assets' },
+                          { step: 3 as const, label: '3. IT & F&F Settlement' },
+                          { step: 4 as const, label: '4. Exit & Complete' },
+                        ].map((item) => (
+                          <button
+                            key={item.step}
+                            type="button"
+                            onClick={() => setSimpleStep(item.step)}
+                            className={`p-3 rounded-xl border text-left text-xs font-bold transition-all ${
+                              simpleStep === item.step
+                                ? 'bg-[#f87941] text-white border-[#f87941] shadow-sm'
+                                : simpleStep > item.step
+                                ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30'
+                                : 'bg-slate-50 dark:bg-zinc-900/50 text-slate-500 border-slate-200 dark:border-zinc-800'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {simpleStep === 1 && (
+                        <div className="p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-4">
+                          <h3 className="text-sm font-bold">Step 1: Separation Details & Manager/HR Approval</h3>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                            <div className="space-y-1.5">
+                              <Label className="text-xs">Separation Type</Label>
+                              <select
+                                value={separationType}
+                                onChange={(e) => setSeparationType(e.target.value)}
+                                className="w-full h-9 rounded-xl border border-input bg-background px-3 text-xs"
+                              >
+                                <option value="Voluntary Resignation">Voluntary Resignation</option>
+                                <option value="Mutual Separation">Mutual Separation</option>
+                                <option value="End of Contract">End of Contract</option>
+                                <option value="Termination">Termination</option>
+                              </select>
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label className="text-xs">Resignation Date</Label>
+                              <Input type="date" value={resignationDate} onChange={(e) => setResignationDate(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label className="text-xs">Last Working Day</Label>
+                              <Input type="date" value={lastWorkingDay} onChange={(e) => setLastWorkingDay(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label className="text-xs">Reason / HR Remarks</Label>
+                            <Input value={reasonText} onChange={(e) => setReasonText(e.target.value)} placeholder="Separation reason or HR approval notes..." className="h-9 text-xs rounded-xl" />
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={savingWorkflow}
+                              onClick={() => saveWorkflowDraft({ separationType, resignationDate, lastWorkingDay, reasonText })}
+                              className="rounded-xl text-xs"
+                            >
+                              {savingWorkflow ? 'Saving...' : 'Save Draft'}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={savingWorkflow}
+                              onClick={async () => {
+                                await advanceStage('Knowledge Transfer', 'in_progress', 'Approved Separation & Notice');
+                                setSimpleStep(2);
+                              }}
+                              className="bg-[#f87941] hover:bg-[#e06634] text-white rounded-xl text-xs font-bold"
+                            >
+                              {savingWorkflow ? 'Submitting...' : 'Approve & Next Step →'}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {simpleStep === 2 && (
+                        <div className="p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-4">
+                          <h3 className="text-sm font-bold">Step 2: Knowledge Handover & Asset Recovery</h3>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-1.5">
+                              <Label className="text-xs">KT / Handover Recipient</Label>
+                              <select
+                                value={ktRecipient}
+                                onChange={(e) => setKtRecipient(e.target.value)}
+                                className="w-full h-9 rounded-xl border border-input bg-background px-3 text-xs outline-none"
+                              >
+                                <option value="">Select Employee (Tenant)</option>
+                                {employees
+                                  .filter((e) => e.id !== selectedEmployee?.id)
+                                  .map((e) => (
+                                    <option key={e.id} value={`${e.firstName} ${e.lastName}`.trim()}>
+                                      {e.firstName} {e.lastName}{e.designation ? ` (${e.designation})` : ''}
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label className="text-xs">KT Completion (%)</Label>
+                              <Input type="number" min="0" max="100" value={ktCompletePercent} onChange={(e) => setKtCompletePercent(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                          </div>
+                          <div className="space-y-2">
+                            <Label className="text-xs">Assigned Assets ({employeeAssets.length})</Label>
+                            {employeeAssets.length === 0 ? (
+                              <p className="text-xs text-muted-foreground">No company assets assigned to this employee.</p>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {employeeAssets.map((asset: any) => (
+                                  <label key={asset.id} className="flex items-center gap-2 p-2.5 rounded-xl border text-xs cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={!!recoveredAssets[asset.id]}
+                                      onChange={(e) => setRecoveredAssets((prev) => ({ ...prev, [asset.id]: e.target.checked }))}
+                                    />
+                                    <span className="font-semibold">{asset.name || asset.asset_tag}</span>
+                                    <span className="text-muted-foreground ml-auto">{recoveredAssets[asset.id] ? 'Recovered' : 'Pending'}</span>
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex justify-between">
+                            <Button type="button" variant="outline" size="sm" onClick={() => setSimpleStep(1)} className="rounded-xl text-xs">
+                              ← Back
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={savingWorkflow}
+                              onClick={async () => {
+                                await advanceStage('IT Deprovisioning', 'in_progress', 'Completed Handover & Asset Recovery');
+                                setSimpleStep(3);
+                              }}
+                              className="bg-[#f87941] hover:bg-[#e06634] text-white rounded-xl text-xs font-bold"
+                            >
+                              {savingWorkflow ? 'Submitting...' : 'Save & Next Step →'}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {simpleStep === 3 && (
+                        <div className="p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-4">
+                          <div className="flex items-center justify-between flex-wrap gap-2">
+                            <h3 className="text-sm font-bold">Step 3: IT Deprovisioning & Full & Final (F&F)</h3>
+                            <div className="flex items-center gap-2">
+                              <Button type="button" variant="outline" size="sm" onClick={handleAutoCalculateFF} className="rounded-xl text-xs border-[#f87941]/40 text-[#f87941] hover:bg-[#f87941]/10">
+                                <Sparkles className="h-3.5 w-3.5 mr-1" /> Auto-Calculate F&F
+                              </Button>
+                              <Button type="button" variant="outline" size="sm" onClick={handleLockoutSystems} disabled={lockoutActive} className="rounded-xl text-xs">
+                                {lockoutActive ? 'Deactivating...' : 'Run IT Access Lockout'}
+                              </Button>
+                            </div>
+                          </div>
+                          {deactivateLogs.length > 0 && (
+                            <div className="p-3 rounded-xl bg-slate-950 text-emerald-400 font-mono text-[11px] space-y-0.5">
+                              {deactivateLogs.map((l, i) => <div key={i}>{l}</div>)}
+                            </div>
+                          )}
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                            <div className="space-y-1">
+                              <Label className="text-[11px]">Basic Salary (₹)</Label>
+                              <Input type="number" value={ffBasicSalary} onChange={(e) => setFfBasicSalary(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-[11px]">Notice Pay (₹)</Label>
+                              <Input type="number" value={ffNoticePay} onChange={(e) => setFfNoticePay(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-[11px]">Leave Encash (₹)</Label>
+                              <Input type="number" value={ffLeaveEncash} onChange={(e) => setFfLeaveEncash(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-[11px]">Gratuity (₹)</Label>
+                              <Input type="number" value={ffGratuity} onChange={(e) => setFfGratuity(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-[11px]">Deductions (₹)</Label>
+                              <Input type="number" value={ffDeductions} onChange={(e) => setFfDeductions(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs font-bold">
+                            <span>Net F&F Settlement</span>
+                            <span className="text-base text-emerald-600">₹{netSettlement.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <Button type="button" variant="outline" size="sm" onClick={() => setSimpleStep(2)} className="rounded-xl text-xs">
+                              ← Back
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={savingWorkflow}
+                              onClick={async () => {
+                                await advanceStage('Exit Interview', 'in_progress', 'Completed IT & Finance Clearance');
+                                setSimpleStep(4);
+                              }}
+                              className="bg-[#f87941] hover:bg-[#e06634] text-white rounded-xl text-xs font-bold"
+                            >
+                              {savingWorkflow ? 'Submitting...' : 'Approve F&F & Next Step →'}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {simpleStep === 4 && (
+                        <div className="p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-4">
+                          <h3 className="text-sm font-bold">Step 4: Exit Interview, Letters & Finalize Offboarding</h3>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-1.5">
+                              <Label className="text-xs">Culture / Exit Rating (1–5)</Label>
+                              <Input type="number" min="1" max="5" value={cultureRating} onChange={(e) => setCultureRating(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label className="text-xs">Authorized HR Signatory</Label>
+                              <Input value={hrSignatory} onChange={(e) => setHrSignatory(e.target.value)} className="h-9 text-xs rounded-xl" />
+                            </div>
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label className="text-xs">Exit Interview Feedback</Label>
+                            <Input value={exitFeedback} onChange={(e) => setExitFeedback(e.target.value)} placeholder="Summary of exit interview notes..." className="h-9 text-xs rounded-xl" />
+                          </div>
+                          <div className="flex justify-between items-center flex-wrap gap-2">
+                            <Button type="button" variant="outline" size="sm" onClick={() => setSimpleStep(3)} className="rounded-xl text-xs">
+                              ← Back
+                            </Button>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={handlePrintRelievingLetter}
+                                className="rounded-xl text-xs"
+                              >
+                                <Printer className="h-3.5 w-3.5 mr-1" /> Print Experience / Relieving Letter
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={savingWorkflow}
+                                onClick={async () => {
+                                  await advanceStage('Alumni Conversion', 'completed', 'Offboarding Completed');
+                                  await fetchWorkflowSummaries();
+                                }}
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
+                              >
+                                {savingWorkflow ? 'Completing...' : 'Complete Offboarding ✓'}
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
                   {/* Multi-Stage Progression Timeline Nodes */}
                   <div className="bg-slate-50/30 dark:bg-zinc-900/10 p-5 rounded-2xl border border-slate-100 dark:border-zinc-800/60">
                     <Label className="text-xs font-bold text-slate-400 block mb-4 uppercase tracking-wider">Offboarding Lifecycle Stage Nodes</Label>
@@ -825,22 +1296,82 @@ export default function OffboardingCenterPage() {
                                 <span>Approval Node Role</span>
                                 <span>Verification Status</span>
                               </div>
-                              <div className="flex items-center justify-between text-xs">
-                                <span>Immediate Manager Clearance</span>
-                                <Badge className="bg-emerald-500/10 text-emerald-500 border-none font-bold">APPROVED</Badge>
-                              </div>
-                              <div className="flex items-center justify-between text-xs">
-                                <span>Department Head Sign-off</span>
-                                <Badge className="bg-emerald-500/10 text-emerald-500 border-none font-bold">APPROVED</Badge>
-                              </div>
-                              <div className="flex items-center justify-between text-xs">
-                                <span>Operations VP Gatekeeper</span>
-                                <Badge className="bg-yellow-500/10 text-yellow-600 border-none font-bold">PENDING GATEWAY</Badge>
-                              </div>
+                              {(Array.isArray(workflowInstance?.approval_chain) && workflowInstance.approval_chain.length > 0
+                                ? workflowInstance.approval_chain
+                                : [
+                                    { role: 'manager', name: 'Reporting Manager Approval', status: 'pending' },
+                                    { role: 'hr_manager', name: 'HR Manager Clearance', status: 'pending' },
+                                    { role: 'admin', name: 'Operations VP Approval', status: 'pending' },
+                                  ]
+                              ).map((node: any, idx: number) => {
+                                const st = String(node.status || 'pending').toLowerCase();
+                                return (
+                                  <div key={idx} className="flex items-center justify-between text-xs">
+                                    <span>{node.name || node.role}</span>
+                                    <Badge
+                                      className={`border-none font-bold uppercase ${
+                                        st === 'approved'
+                                          ? 'bg-emerald-500/10 text-emerald-500'
+                                          : st === 'rejected' || st === 'rework'
+                                          ? 'bg-rose-500/10 text-rose-500'
+                                          : 'bg-yellow-500/10 text-yellow-600'
+                                      }`}
+                                    >
+                                      {st}
+                                    </Badge>
+                                  </div>
+                                );
+                              })}
                             </div>
                             <div className="flex justify-end gap-2 border-t pt-4">
-                              <Button size="sm" variant="outline" className="text-[#f87941] border-[#f87941]/20 hover:bg-[#f87941]/5">Rework Required</Button>
-                              <Button size="sm" className="bg-[#f87941] hover:bg-[#e06634] text-white font-bold" onClick={() => advanceStage('HR Review', 'under_review', 'Manager clearance approved. Progressing to HR Review.')}>Approve & Clear Gate</Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={savingWorkflow}
+                                onClick={() =>
+                                  advanceStage(
+                                    'Separation Request',
+                                    'in_progress',
+                                    'Manager requested rework on separation details.'
+                                  )
+                                }
+                                className="text-[#f87941] border-[#f87941]/20 hover:bg-[#f87941]/5"
+                              >
+                                {savingWorkflow ? 'Submitting...' : 'Rework Required'}
+                              </Button>
+                              <Button
+                                size="sm"
+                                disabled={savingWorkflow}
+                                className="bg-[#f87941] hover:bg-[#e06634] text-white font-bold"
+                                onClick={async () => {
+                                  const nextChain = (
+                                    Array.isArray(workflowInstance?.approval_chain) && workflowInstance.approval_chain.length > 0
+                                      ? workflowInstance.approval_chain
+                                      : [
+                                          { role: 'manager', name: 'Reporting Manager Approval', status: 'pending' },
+                                          { role: 'hr_manager', name: 'HR Manager Clearance', status: 'pending' },
+                                          { role: 'admin', name: 'Operations VP Approval', status: 'pending' },
+                                        ]
+                                  ).map((step: any) =>
+                                    step.role === 'manager' ? { ...step, status: 'approved' } : step
+                                  );
+                                  const token = getStoredSessionToken();
+                                  await fetch('/api/offboarding/workflow', {
+                                    method: 'PUT',
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                      Authorization: `Bearer ${token}`,
+                                    },
+                                    body: JSON.stringify({
+                                      id: workflowInstance.id,
+                                      approvalChain: nextChain,
+                                    }),
+                                  });
+                                  await advanceStage('HR Review', 'in_progress', 'Manager clearance approved. Progressing to HR Review.');
+                                }}
+                              >
+                                {savingWorkflow ? 'Submitting...' : 'Approve & Clear Gate'}
+                              </Button>
                             </div>
                           </CardContent>
                         </Card>
@@ -1044,7 +1575,7 @@ export default function OffboardingCenterPage() {
                             )}
 
                             <div className="flex justify-end gap-2 border-t pt-4">
-                              <Button size="sm" className="bg-[#f87941] hover:bg-[#e06634] text-white font-bold" disabled={deactivateLogs.length < 5} onClick={() => advanceStage('Finance Clearance', 'active', 'All active IT permissions and workspace mailboxes revoked.')}>Save Deprovisioning clearance</Button>
+                              <Button size="sm" className="bg-[#f87941] hover:bg-[#e06634] text-white font-bold" disabled={lockoutActive || !deactivateLogs.some((l) => l.includes('complete'))} onClick={() => advanceStage('Finance Clearance', 'active', 'All active IT permissions and workspace mailboxes revoked.')}>Save Deprovisioning clearance</Button>
                             </div>
                           </CardContent>
                         </Card>
@@ -1176,7 +1707,7 @@ export default function OffboardingCenterPage() {
                             </div>
 
                             <div className="flex justify-end gap-2 border-t pt-4">
-                              <Button variant="outline" size="sm" onClick={() => window.print()} className="flex items-center gap-1"><Printer className="h-3.5 w-3.5" /> Print Relieving Certificate</Button>
+                              <Button variant="outline" size="sm" onClick={handlePrintRelievingLetter} className="flex items-center gap-1"><Printer className="h-3.5 w-3.5" /> Print Relieving Certificate</Button>
                               <Button size="sm" className="bg-[#f87941] hover:bg-[#e06634] text-white font-bold" onClick={() => advanceStage('Alumni Conversion', 'active', 'Letters generated and shared with employee.')}>Confirm & Issue Letters</Button>
                             </div>
                           </CardContent>
@@ -1296,6 +1827,8 @@ export default function OffboardingCenterPage() {
                         )}
                       </CardContent>
                     </Card>
+                  )}
+                    </>
                   )}
 
                 </div>

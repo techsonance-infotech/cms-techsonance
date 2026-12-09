@@ -1,10 +1,24 @@
 import crypto from 'crypto';
 import { withApiHandler } from '@/server/http/handler';
-import { BadRequestError, NotFoundError, UnprocessableEntityError } from '@/server/http/errors';
+import {
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from '@/server/http/errors';
 import { apiSuccess } from '@/server/http/response';
 import { attendanceToggleSchema } from '@/server/validation/attendance-admin';
 import { getAdminRouteSupabase } from '@/server/supabase/route-helpers';
 import { listSupabaseProfilesByAuthIds } from '@/server/supabase/users';
+import {
+  getPolicyForEmployee,
+  getShiftForEmployee,
+  applyRounding,
+  parseShiftTime,
+  getLocalAttendanceDate,
+  getPreviousDateStr,
+  isWeeklyOffDate,
+} from '@/server/attendance/engine';
 
 export const POST = withApiHandler(async (request, context) => {
   const payload = attendanceToggleSchema.parse(await request.json());
@@ -57,26 +71,40 @@ export const POST = withApiHandler(async (request, context) => {
     photoUrl: profile?.avatar_url ?? null,
   };
 
-  const today = new Date().toISOString().slice(0, 10);
-  const now = new Date().toISOString();
-  
-  const targetDate = new Date();
-  const isWeekend = targetDate.getUTCDay() === 0 || targetDate.getUTCDay() === 6;
+  const nowDate = new Date();
+  const today = getLocalAttendanceDate(nowDate);
+  const yesterday = getPreviousDateStr(today);
+  const now = nowDate.toISOString();
 
-  // 1. Try to find an active checkout in BOTH regular records and pending requests
-  const { data: activeCheckIn } = await supabase.from('attendance_records').select('*')
-    .eq('employee_id', finalEmployeeId)
-    .eq('date', today)
-    .eq('tenant_id', tenantId)
-    .is('time_out', null)
-    .maybeSingle();
+  const policy = await getPolicyForEmployee(supabase, tenantId, finalEmployeeId);
+  const isWeekend = isWeeklyOffDate(today, policy.weekly_off_days);
 
-  const { data: rawPending } = await supabase.from('attendance_requests').select('*')
+  // 1. Try to find an active checkout in BOTH regular records and pending requests (today or cross-midnight yesterday within 20h)
+  const { data: activeCheckIns } = await supabase.from('attendance_records').select('*')
     .eq('employee_id', finalEmployeeId)
-    .eq('date', today)
     .eq('tenant_id', tenantId)
+    .in('date', [today, yesterday])
     .is('time_out', null)
-    .maybeSingle();
+    .order('time_in', { ascending: false })
+    .limit(1);
+  const activeCheckIn = activeCheckIns?.[0] &&
+    (activeCheckIns[0].date === today ||
+      nowDate.getTime() - new Date(String(activeCheckIns[0].time_in)).getTime() <= 20 * 3600 * 1000)
+    ? activeCheckIns[0]
+    : null;
+
+  const { data: rawPendings } = await supabase.from('attendance_requests').select('*')
+    .eq('employee_id', finalEmployeeId)
+    .eq('tenant_id', tenantId)
+    .in('date', [today, yesterday])
+    .is('time_out', null)
+    .order('time_in', { ascending: false })
+    .limit(1);
+  const rawPending = rawPendings?.[0] &&
+    (rawPendings[0].date === today ||
+      nowDate.getTime() - new Date(String(rawPendings[0].time_in)).getTime() <= 20 * 3600 * 1000)
+    ? rawPendings[0]
+    : null;
 
   const mapRequestRecord = (req: any) => {
     if (!req) return req;
@@ -95,25 +123,46 @@ export const POST = withApiHandler(async (request, context) => {
   const isPendingTable = !!pendingCheckIn;
 
   if (currentCheckIn) {
-    const { data: settings } = await supabase.from('tenant_attendance_settings').select('standard_work_hours').eq('tenant_id', tenantId).maybeSingle();
-    let computedOvertime: number | null = null;
-    const stdHours = settings?.standard_work_hours ? Number(settings.standard_work_hours) : 9.0;
-    
-    const duration = Math.floor((new Date(now).getTime() - new Date(String(currentCheckIn.time_in)).getTime()) / 60000);
-    if (duration) {
-      const hours = duration / 60;
-      if (hours > stdHours) {
-          computedOvertime = Number((hours - stdHours).toFixed(2));
+    const roundedIn = applyRounding(new Date(String(currentCheckIn.time_in)), policy.rounding_minutes);
+    const roundedOut = applyRounding(nowDate, policy.rounding_minutes);
+    const duration = Math.max(0, Math.floor((roundedOut.getTime() - roundedIn.getTime()) / 60000));
+    const productiveMinutes = Math.max(0, duration - policy.unpaid_break_duration_minutes);
+    const productiveHours = Number((productiveMinutes / 60).toFixed(2));
+
+    let nextStatus = String(currentCheckIn.status || 'present');
+    if (!isPendingTable) {
+      if (productiveHours < policy.min_hours_half_day) {
+        nextStatus = 'absent';
+      } else if (productiveHours < policy.min_hours_full_day) {
+        nextStatus = 'half_day';
       }
     }
-    
+
+    let overtimeMinutes = 0;
+    if (policy.overtime_eligibility) {
+      const stdHoursInMinutes = policy.standard_hours * 60;
+      if (productiveMinutes > stdHoursInMinutes) {
+        const excess = productiveMinutes - stdHoursInMinutes;
+        if (excess >= policy.overtime_min_minutes) {
+          overtimeMinutes = Math.round(excess);
+        }
+      }
+    }
+    const computedOvertime = overtimeMinutes > 0 ? Number((overtimeMinutes / 60).toFixed(2)) : null;
+
     const tableToUpdate = isPendingTable ? 'attendance_requests' : 'attendance_records';
-    
-    const { data: updated, error } = await supabase.from(tableToUpdate).update({
+    const updatePayload: Record<string, any> = {
       time_out: now,
       duration,
-      overtime_hours: computedOvertime
-    })
+      overtime_hours: computedOvertime,
+    };
+    if (!isPendingTable) {
+      updatePayload.productive_hours = productiveHours;
+      updatePayload.overtime_minutes = overtimeMinutes;
+      updatePayload.status = nextStatus;
+    }
+
+    const { data: updated, error } = await supabase.from(tableToUpdate).update(updatePayload)
     .eq('id', currentCheckIn.id)
     .eq('tenant_id', tenantId)
     .select('*')
@@ -181,6 +230,34 @@ export const POST = withApiHandler(async (request, context) => {
     }, 'Time In recorded successfully (Pending Justification)', { status: 202 });
   }
 
+  const shift = await getShiftForEmployee(supabase, tenantId, finalEmployeeId, today);
+  if (shift.shift_type !== 'split') {
+    const { data: existingToday } = await supabase
+      .from('attendance_records')
+      .select('id, time_out')
+      .eq('employee_id', finalEmployeeId)
+      .eq('date', today)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (existingToday) {
+      throw new ConflictError(
+        existingToday.time_out
+          ? 'Attendance already completed for today'
+          : 'Already checked in for today'
+      );
+    }
+  }
+
+  let checkInStatus = 'present';
+  if (!policy.is_flexible) {
+    const roundedIn = applyRounding(nowDate, policy.rounding_minutes);
+    const shiftStart = parseShiftTime(shift.start_time, today);
+    const lateThreshold = new Date(shiftStart.getTime() + policy.grace_period_late_minutes * 60000);
+    if (roundedIn > lateThreshold) {
+      checkInStatus = 'late';
+    }
+  }
+
   // STANDARD WEEKDAY INSERTION
   const { data: created, error } = await supabase.from('attendance_records').insert({
     employee_id: finalEmployeeId,
@@ -190,7 +267,7 @@ export const POST = withApiHandler(async (request, context) => {
     location_latitude: payload.locationLatitude ?? null,
     location_longitude: payload.locationLongitude ?? null,
     duration: null,
-    status: 'present',
+    status: checkInStatus,
     check_in_method: checkInMethod,
     reader_id: payload.readerId ?? null,
     location: payload.location ?? null,

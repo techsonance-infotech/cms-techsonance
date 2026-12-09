@@ -9,9 +9,20 @@ export const GET = withApiHandler(async (request, context) => {
 
   const searchParams = new URL(request.url).searchParams;
   const employeeId = searchParams.get('employeeId');
-  if (!employeeId) throw new BadRequestError('employeeId query param is required');
+  const listMode = searchParams.get('list');
 
   const supabase = getAdminRouteSupabase();
+
+  if (listMode === 'summary' && !employeeId) {
+    const { data: summaries, error: sumErr } = await supabase
+      .from('offboarding_workflows')
+      .select('employee_id, status, current_stage, updated_at')
+      .eq('tenant_id', tenantId);
+    if (sumErr) throw new BadRequestError(sumErr.message);
+    return NextResponse.json({ workflows: summaries || [] });
+  }
+
+  if (!employeeId) throw new BadRequestError('employeeId query param is required');
 
   // Find workflow
   let { data: workflow, error } = await supabase
@@ -71,7 +82,7 @@ export const GET = withApiHandler(async (request, context) => {
     workflow,
     auditLogs: audits || []
   });
-}, { requireAuth: true });
+}, { requireAuth: true, roles: ['Admin', 'SuperAdmin', 'Manager'] });
 
 export const POST = withApiHandler(async (request, context) => {
   const tenantId = context.auth?.user.tenantId;
@@ -115,7 +126,7 @@ export const POST = withApiHandler(async (request, context) => {
   });
 
   return NextResponse.json(data);
-}, { requireAuth: true });
+}, { requireAuth: true, roles: ['Admin', 'SuperAdmin', 'Manager'] });
 
 export const PUT = withApiHandler(async (request, context) => {
   const tenantId = context.auth?.user.tenantId;
@@ -135,12 +146,59 @@ export const PUT = withApiHandler(async (request, context) => {
     .eq('tenant_id', tenantId)
     .single();
 
+  const OFFBOARDING_STAGES = [
+    'Separation Request',
+    'Manager Review',
+    'HR Review',
+    'Knowledge Transfer',
+    'Project Handover',
+    'Asset Recovery',
+    'IT Deprovisioning',
+    'Finance Clearance',
+    'Exit Interview',
+    'Document Handover',
+    'Alumni Conversion',
+  ];
+
+  const prevIdx = prevWorkflow?.current_stage
+    ? OFFBOARDING_STAGES.indexOf(String(prevWorkflow.current_stage))
+    : -1;
+  const nextIdx = currentStage ? OFFBOARDING_STAGES.indexOf(String(currentStage)) : -1;
+  const isRollback = prevIdx !== -1 && nextIdx !== -1 && nextIdx < prevIdx;
+
   const updateFields: any = {};
   if (status !== undefined) updateFields.status = status;
   if (currentStage !== undefined) updateFields.current_stage = currentStage;
   if (approvalChain !== undefined) updateFields.approval_chain = approvalChain;
   if (approvalHistory !== undefined) updateFields.approval_history = approvalHistory;
   if (draftData !== undefined) updateFields.draft_data = draftData;
+
+  if (approvalChain === undefined && Array.isArray(prevWorkflow?.approval_chain)) {
+    if (isRollback) {
+      updateFields.approval_chain = prevWorkflow.approval_chain.map((step: any) => {
+        if (nextIdx <= 1) {
+          return { ...step, status: 'pending' };
+        }
+        if (nextIdx === 2 && (step.role === 'hr_manager' || step.role === 'admin')) {
+          return { ...step, status: 'pending' };
+        }
+        return step;
+      });
+    } else if (nextIdx >= 2 || status === 'completed') {
+      updateFields.approval_chain = prevWorkflow.approval_chain.map((step: any) => {
+        if (status === 'completed' || currentStage === 'Alumni Conversion') {
+          return { ...step, status: 'approved' };
+        }
+        if (nextIdx >= 3 && (step.role === 'manager' || step.role === 'hr_manager')) {
+          return { ...step, status: 'approved' };
+        }
+        if (nextIdx >= 2 && step.role === 'manager') {
+          return { ...step, status: 'approved' };
+        }
+        return step;
+      });
+    }
+  }
   updateFields.updated_at = new Date().toISOString();
 
   const { data: updatedWorkflow, error } = await supabase
@@ -195,5 +253,64 @@ export const PUT = withApiHandler(async (request, context) => {
     });
   }
 
+  // Automatically revoke CMS login, employee status, and NFC tags when offboarding completes
+  if (status === 'completed' && updatedWorkflow?.employee_id) {
+    const empId = Number(updatedWorkflow.employee_id);
+    const now = new Date().toISOString();
+    const { data: emp } = await supabase
+      .from('employees')
+      .select('id, user_id')
+      .eq('tenant_id', tenantId)
+      .eq('id', empId)
+      .maybeSingle();
+
+    if (emp) {
+      await supabase
+        .from('employees')
+        .update({ status: 'inactive', updated_at: now })
+        .eq('tenant_id', tenantId)
+        .eq('id', empId);
+
+      if (emp.user_id) {
+        await supabase
+          .from('users')
+          .update({ is_active: false, updated_at: now })
+          .eq('id', emp.user_id);
+      }
+
+      await supabase
+        .from('nfc_tags')
+        .update({ status: 'inactive' })
+        .eq('tenant_id', tenantId)
+        .eq('employee_id', empId)
+        .eq('status', 'active');
+    }
+  } else if (isRollback && nextIdx < 6 && updatedWorkflow?.employee_id) {
+    // Re-activate employee & CMS login when rolling back before IT Deprovisioning
+    const empId = Number(updatedWorkflow.employee_id);
+    const now = new Date().toISOString();
+    const { data: emp } = await supabase
+      .from('employees')
+      .select('id, user_id')
+      .eq('tenant_id', tenantId)
+      .eq('id', empId)
+      .maybeSingle();
+
+    if (emp) {
+      await supabase
+        .from('employees')
+        .update({ status: 'active', updated_at: now })
+        .eq('tenant_id', tenantId)
+        .eq('id', empId);
+
+      if (emp.user_id) {
+        await supabase
+          .from('users')
+          .update({ is_active: true, updated_at: now })
+          .eq('id', emp.user_id);
+      }
+    }
+  }
+
   return NextResponse.json(updatedWorkflow);
-}, { requireAuth: true });
+}, { requireAuth: true, roles: ['Admin', 'SuperAdmin', 'Manager'] });

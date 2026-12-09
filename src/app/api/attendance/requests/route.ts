@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { withApiHandler } from '@/server/http/handler';
-import { BadRequestError, NotFoundError } from '@/server/http/errors';
+import { BadRequestError, ForbiddenError, NotFoundError } from '@/server/http/errors';
 import { getAdminRouteSupabase, getCurrentSupabaseActor } from '@/server/supabase/route-helpers';
 import { calculateAttendance } from '@/server/attendance/engine';
 import { logAuditAction, publishDomainEvent } from '@/server/events/dispatcher';
@@ -25,7 +25,16 @@ export const GET = withApiHandler(async (request, context) => {
 
   // If not admin, they can only see their own pending requests
   if (!isAdminLike) {
-    query = query.eq('employees.user_id', actor.authUserId);
+    const { data: selfEmp } = await supabase
+      .from('employees')
+      .select('id')
+      .eq('user_id', actor.authUserId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (!selfEmp?.id) {
+      return NextResponse.json([]);
+    }
+    query = query.eq('employee_id', selfEmp.id);
   }
 
   const { data, error } = await query.order('created_at', { ascending: false });
@@ -144,6 +153,9 @@ export const PATCH = withApiHandler(async (request, context) => {
 
   if (reqError || !rawRequest) throw new NotFoundError('Attendance request not found');
   if (rawRequest.status !== 'pending') throw new BadRequestError('Request is not pending');
+  if (String(rawRequest.employees.user_id) === String(actor.authUserId)) {
+    throw new ForbiddenError('Employees cannot approve or reject their own attendance requests');
+  }
 
   const attendanceRequest = {
     ...rawRequest,
@@ -158,6 +170,9 @@ export const PATCH = withApiHandler(async (request, context) => {
   const userAgent = request.headers.get('user-agent');
 
   if (action === 'reject') {
+    if (!rejection_reason || !String(rejection_reason).trim()) {
+      throw new BadRequestError('A rejection reason is required');
+    }
     // 1. Update request status
     await supabase.from('attendance_requests').update({ 
       status: 'rejected',

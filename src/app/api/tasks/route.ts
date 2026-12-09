@@ -68,7 +68,7 @@ export const GET = withApiHandler(async (request, context) => {
     return NextResponse.json(normalizeSupabaseTaskRecord(data, userMap));
   }
 
-  const limit = Math.min(Number(searchParams.get('limit') ?? '10'), 100);
+  const limit = Math.min(Number(searchParams.get('limit') ?? '10'), 500);
   const offset = Math.max(Number(searchParams.get('offset') ?? '0'), 0);
   const sort = searchParams.get('sort') ?? 'id';
   const search = searchParams.get('search');
@@ -87,7 +87,11 @@ export const GET = withApiHandler(async (request, context) => {
   if (search) query = query.or(`title.ilike.%${search}%,description.ilike.%${search}%`);
   if (projectId) query = query.eq('project_id', Number(projectId));
   if (milestoneId) query = query.eq('milestone_id', Number(milestoneId));
-  if (sprintId) query = query.eq('sprint_id', Number(sprintId));
+  if (sprintId === 'none' || sprintId === 'backlog') {
+    query = query.is('sprint_id', null);
+  } else if (sprintId) {
+    query = query.eq('sprint_id', Number(sprintId));
+  }
   if (assignedTo) query = query.eq('assigned_to', await resolveAuthUserIdFromLegacyUserId(accessToken, Number(assignedTo), tenantId));
   if (status) query = query.eq('status', taskStatusSchema.parse(status));
   if (priority) query = query.eq('priority', taskPrioritySchema.parse(priority));
@@ -186,8 +190,31 @@ export const PUT = withApiHandler(async (request, context) => {
   if (!existingTask) throw new NotFoundError('Task not found');
 
   await assertSupabaseTaskRelations(tenantId, accessToken, {
+    projectId: existingTask.project_id,
     assignedTo: payload.assignedTo,
   });
+
+  // Enforce Jira dependency check: prevent advancing a blocked task before its blocker is Done
+  const effectiveBlockedById =
+    payload.blockedById !== undefined ? payload.blockedById : existingTask.blocked_by_id;
+  if (
+    payload.status &&
+    ['in_progress', 'review', 'done'].includes(payload.status) &&
+    effectiveBlockedById
+  ) {
+    const { data: blocker } = await supabase
+      .from('tasks')
+      .select('id, title, status')
+      .eq('id', Number(effectiveBlockedById))
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+
+    if (blocker && blocker.status !== 'done') {
+      throw new BadRequestError(
+        `Task is blocked by #${blocker.id} ("${blocker.title}") which is currently "${blocker.status}".`
+      );
+    }
+  }
 
   const assignedToAuthUserId = payload.assignedTo !== undefined
     ? await resolveAuthUserIdFromLegacyUserId(accessToken, payload.assignedTo, tenantId)

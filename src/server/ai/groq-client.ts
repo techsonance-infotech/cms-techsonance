@@ -127,13 +127,13 @@ export const PROMPT_TEMPLATES: Record<string, { version: string; render: (vars: 
 // ---------------------------------------------------------------------------
 const MODEL_CONFIG = {
   simple: {
-    model: 'llama-3.1-8b-instant',
-    maxTokens: 300,
+    model: 'openai/gpt-oss-120b',
+    maxTokens: 350,
     temperature: 0.2
   },
   complex: {
-    model: 'llama-3.3-70b-versatile',
-    maxTokens: 450,
+    model: 'openai/gpt-oss-120b',
+    maxTokens: 550,
     temperature: 0.3
   }
 } as const;

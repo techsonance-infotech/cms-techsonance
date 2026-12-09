@@ -13,6 +13,7 @@ export const GET = withApiHandler(async (request, context) => {
     .from('training_programs')
     .select('*')
     .eq('tenant_id', tenantId)
+    .or('category.is.null,category.neq.Live Session')
     .order('created_at', { ascending: false });
 
   if (error) throw new BadRequestError(error.message);

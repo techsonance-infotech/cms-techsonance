@@ -2270,7 +2270,7 @@ export default function SettingsPage() {
       });
 
       if (response.ok) {
-        toast.success(`User invited successfully!`, { id: 'user-invite' });
+        toast.success(`User invited successfully! Invitation email sent with credentials.`, { id: 'user-invite' });
         setShowInviteModal(false);
         setInviteForm({
           email: '',
@@ -4192,13 +4192,13 @@ export default function SettingsPage() {
                       <CardTitle className="text-lg font-bold">Workspace User Directory</CardTitle>
                       <CardDescription>Manage user profiles, toggle active status, and modify user roles in real-time.</CardDescription>
                     </div>
-                    <Button 
+                    {/* <Button 
                       size="sm" 
                       className="bg-primary text-white hover:bg-primary/90 h-9 rounded-xl flex items-center gap-1.5 text-xs font-bold" 
                       onClick={() => setShowInviteModal(true)}
                     >
                       <Plus className="h-4 w-4" /> Invite New User
-                    </Button>
+                    </Button> */}
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4">

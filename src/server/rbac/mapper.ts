@@ -49,8 +49,13 @@ export function mapAppRoleToUserRole(appRole: AppRole | string): UserRole {
     qa: 'qa_tester',
     devops_engineer: 'devops_engineer',
     devops: 'devops_engineer',
+    // Support & Security
     support_team: 'support_team',
     support: 'support_team',
+    security: 'security',
+    gate_security: 'security',
+    security_guard: 'security',
+    security_officer: 'security',
 
     // Client & Viewer
     client: 'client',
@@ -79,6 +84,7 @@ export function mapUserRoleToAppRole(userRole: UserRole | string): AppRole {
     'devops_engineer': 'Employee',
     'business_analyst': 'Manager',
     'finance_admin': 'Manager',
+    'security': 'Employee',
   };
 
   return roleMap[userRole as string] || 'Employee';

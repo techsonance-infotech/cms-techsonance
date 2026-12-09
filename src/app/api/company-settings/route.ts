@@ -8,7 +8,13 @@ function normalizeSupabaseCompanySettings(row: Record<string, unknown>) {
   return {
     id: Number(row.id),
     companyName: row.company_name,
-    logoUrl: row.logo_url ?? null,
+    logoUrl:
+      row.logo_url &&
+      row.logo_url !== '/branding/tenant-logo.png' &&
+      row.logo_url !== '/logo.png' &&
+      row.logo_url !== '/logo-icon.png'
+        ? (row.logo_url as string)
+        : null,
     primaryColor: row.primary_color ?? null,
     secondaryColor: row.secondary_color ?? null,
     email: row.email,
@@ -116,7 +122,15 @@ export const GET = withApiHandler(async (_request, context) => {
         if ((!normalizedSettings.bankDetails || Object.keys(normalizedSettings.bankDetails).length === 0) && tenantWs.bankDetails) {
           normalizedSettings.bankDetails = tenantWs.bankDetails;
         }
-        if (!normalizedSettings.logoUrl && tenantWs.logoUrl) normalizedSettings.logoUrl = tenantWs.logoUrl;
+        if (
+          !normalizedSettings.logoUrl &&
+          tenantWs.logoUrl &&
+          tenantWs.logoUrl !== '/branding/tenant-logo.png' &&
+          tenantWs.logoUrl !== '/logo.png' &&
+          tenantWs.logoUrl !== '/logo-icon.png'
+        ) {
+          normalizedSettings.logoUrl = tenantWs.logoUrl;
+        }
       }
     } catch {}
   }

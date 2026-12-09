@@ -2,16 +2,17 @@ import { withApiHandler } from '@/server/http/handler';
 import { apiSuccess } from '@/server/http/response';
 import { getAdminRouteSupabase } from '@/server/supabase/route-helpers';
 import { listSupabaseProfilesByAuthIds } from '@/server/supabase/users';
+import { getLocalAttendanceDate } from '@/server/attendance/engine';
 
 export const GET = withApiHandler(async (_request, context) => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalAttendanceDate();
   const accessToken = context.auth?.accessToken;
   const tenantId = context.auth?.user.tenantId;
   if (!accessToken || !tenantId) {
-    return apiSuccess({ date: today, summary: { totalEmployees: 0, present: 0, absent: 0, late: 0, onTime: 0, checkedOut: 0, stillWorking: 0 }, records: [] }, 'Today attendance fetched successfully');
+    return apiSuccess({ date: today, summary: { totalEmployees: 0, present: 0, absent: 0, late: 0, onTime: 0, checkedOut: 0, stillWorking: 0 }, records: [], missedPunchAlerts: [] }, 'Today attendance fetched successfully');
   }
   const supabase = getAdminRouteSupabase();
-  const [{ data: activeEmployees }, { data: todayNfcAttendance }, { data: todayLegacyAttendance }] = await Promise.all([
+  const [{ data: activeEmployees }, { data: todayNfcAttendance }, { data: todayLegacyAttendance }, { data: staleOpenRecords }] = await Promise.all([
     supabase
       .from('employees')
       .select('id,employee_id,nfc_card_id,department,status,user_id')
@@ -27,6 +28,14 @@ export const GET = withApiHandler(async (_request, context) => {
       .select('*')
       .eq('date', today)
       .eq('tenant_id', tenantId),
+    supabase
+      .from('attendance_records')
+      .select('id,employee_id,date,time_in')
+      .eq('tenant_id', tenantId)
+      .lt('date', today)
+      .is('time_out', null)
+      .order('date', { ascending: false })
+      .limit(50),
   ]);
   const employeeRows = (activeEmployees as { id: number; employee_id: string; nfc_card_id: string | null; department: string; status: string; user_id: string }[] | null) ?? [];
   const profiles = await listSupabaseProfilesByAuthIds(employeeRows.map((row) => row.user_id), { accessToken, tenantId, useAdmin: true });
@@ -99,6 +108,18 @@ export const GET = withApiHandler(async (_request, context) => {
     };
   });
 
+  const missedPunchAlerts = ((staleOpenRecords as Record<string, any>[] | null) ?? []).map((row) => {
+    const employee = employeeById.get(Number(row.employee_id));
+    const profile = employee ? profiles.get(employee.user_id) : null;
+    return {
+      id: Number(row.id),
+      employeeId: Number(row.employee_id),
+      employeeName: `${profile?.first_name ?? ''} ${profile?.last_name ?? ''}`.trim() || null,
+      date: row.date,
+      timeIn: row.time_in,
+    };
+  });
+
   return apiSuccess({
     date: today,
     summary: {
@@ -111,5 +132,6 @@ export const GET = withApiHandler(async (_request, context) => {
       stillWorking,
     },
     records,
+    missedPunchAlerts,
   }, 'Today attendance fetched successfully');
 }, { requireAuth: true, roles: ['Admin'] });

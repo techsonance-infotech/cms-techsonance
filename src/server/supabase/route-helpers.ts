@@ -5,6 +5,7 @@ import {
   getSupabaseProfileByLegacyUserId,
   listSupabaseProfilesByAuthIds,
 } from '@/server/supabase/users';
+import { maskPan, maskAadhaar, maskBankAccount } from '@/shared/validation/employee';
 
 export function getRouteSupabase(accessToken: string) {
   return getSupabaseServerClient(accessToken) as any;
@@ -108,10 +109,13 @@ export async function buildLegacyUserIdMap(
 export function normalizeSupabaseEmployeeRecord(
   row: Record<string, unknown>,
   legacyUserIdMap: Map<string, number | null>,
-  profilesMap?: Map<string, any>
+  profilesMap?: Map<string, any>,
+  authUserRecord?: { user_metadata?: Record<string, any>; app_metadata?: Record<string, any> } | null
 ) {
   const authUserId = typeof row.user_id === 'string' ? row.user_id : null;
   const managerAuthId = typeof row.manager_id === 'string' ? row.manager_id : null;
+  const authUserMeta = authUserRecord?.user_metadata || {};
+  const authAppMeta = authUserRecord?.app_metadata || {};
 
   // Safe parse skills JSONB
   let parsedSkills: any = null;
@@ -224,7 +228,8 @@ export function normalizeSupabaseEmployeeRecord(
     pfNumber: getField('pf_number', 'pfNumber'),
     uanNumber: getField('uan_number', 'uanNumber'),
     bankName: getField('bank_name', 'bankName'),
-    bankAccountNumber: getField('bank_account_number', 'bankAccountNumber'),
+    bankAccountNumber: maskBankAccount(getField('bank_account_number', 'bankAccountNumber')),
+    rawBankAccountNumber: undefined,
     ifscCode: getField('ifsc_code', 'ifscCode'),
     managerId: managerAuthId ? (legacyUserIdMap.get(managerAuthId) ?? null) : null,
 
@@ -238,9 +243,10 @@ export function normalizeSupabaseEmployeeRecord(
     maritalStatus: getField('marital_status', 'maritalStatus'),
     bloodGroup: getField('blood_group', 'bloodGroup'),
     nationality: getField('nationality', 'nationality'),
+    govtIdType: getField('govt_id_type', 'govtIdType') ?? 'Aadhaar Card',
     personalIdNumber:
-      getField('personal_id_number', 'personalIdNumber') ||
-      getField('aadhaar_number', 'aadhaarNumber') ||
+      maskAadhaar(getField('personal_id_number', 'personalIdNumber')) ||
+      maskAadhaar(getField('aadhaar_number', 'aadhaarNumber')) ||
       null,
 
     // Work details
@@ -254,8 +260,8 @@ export function normalizeSupabaseEmployeeRecord(
     currency: getField('currency', 'currency', 'INR'),
     branchName: getField('branch_name', 'branchName'),
     esiNumber: getField('esi_number', 'esiNumber'),
-    panNumber: getField('pan_number', 'panNumber'),
-    aadhaarNumber: getField('aadhaar_number', 'aadhaarNumber'),
+    panNumber: maskPan(getField('pan_number', 'panNumber')),
+    aadhaarNumber: maskAadhaar(getField('aadhaar_number', 'aadhaarNumber')),
 
     // Document URLs
     aadhaarCardUrl: getField('aadhaar_card_url', 'aadhaarCardUrl'),
@@ -266,10 +272,29 @@ export function normalizeSupabaseEmployeeRecord(
     resumeUrl: getField('resume_url', 'resumeUrl'),
 
     // System Access
+    username:
+      profile?.username ??
+      authUserMeta.username ??
+      getField('username', 'username') ??
+      null,
+    role:
+      authAppMeta.role ??
+      authUserMeta.role ??
+      profile?.role ??
+      getField('role', 'role') ??
+      null,
     permissions: getField('permissions', 'permissions') || [],
-    officeEmail: profile?.office_email ?? getField('office_email', 'officeEmail'),
+    officeEmail:
+      profile?.office_email ??
+      authUserMeta.officeEmail ??
+      getField('office_email', 'officeEmail') ??
+      null,
     accountExpiryDate:
-      profile?.account_expiry_date ?? getField('account_expiry_date', 'accountExpiryDate'),
+      profile?.account_expiry_date ??
+      authUserMeta.accountExpiryDate ??
+      getField('account_expiry_date', 'accountExpiryDate') ??
+      null,
+    hasAccount: Boolean(authUserRecord || profile),
 
     // Emergency Contact
     emergencyContactName: getField('emergency_contact_name', 'emergencyContactName'),

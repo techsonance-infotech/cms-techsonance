@@ -841,7 +841,7 @@ export default function FinancePage() {
         <body>
           <div class="header">
             <div class="company-details">
-              <img src="${window.location.origin}/logo.png" alt="Logo" style="width: 150px; height: auto; margin-bottom: 20px;" />
+              ${(businessSettings as any).logoUrl ? `<img src="${(businessSettings as any).logoUrl}" alt="Logo" style="width: 150px; height: auto; margin-bottom: 20px;" />` : ''}
               <h1>${businessSettings.businessName || 'My Company'}</h1>
               <p>${businessSettings.address || ''}</p>
               <p>${businessSettings.email || ''}</p>

@@ -689,16 +689,6 @@ export const POST = withApiHandler(async (request, context) => {
       }
     }
     if (!stampDrawn) {
-      try {
-        const fs = await import('fs/promises');
-        const path = await import('path');
-        const stampPath = path.join(process.cwd(), 'public/branding/tenant-stamp.png');
-        const bytes = await fs.readFile(stampPath);
-        doc.addImage(`data:image/png;base64,${bytes.toString('base64')}`, 'PNG', left + 35, y - 4, 65, 42);
-        stampDrawn = true;
-      } catch {}
-    }
-    if (!stampDrawn) {
       doc.roundedRect(left + 30, y - 4, 75, 42, 3, 3, 'D');
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7);
@@ -708,25 +698,13 @@ export const POST = withApiHandler(async (request, context) => {
 
     // Center: Authorized Signatory
     const signCenterX = 295;
-    let sigDrawn = false;
     if (resolvedSig) {
       try {
         const fmt = resolvedSig.includes('image/png') ? 'PNG' : 'JPEG';
         doc.addImage(resolvedSig, fmt, signCenterX - 25, sigBottomY - 32, 50, 28);
-        sigDrawn = true;
       } catch (err) {
         console.warn('Could not render signature image to PDF:', err);
       }
-    }
-    if (!sigDrawn) {
-      try {
-        const fs = await import('fs/promises');
-        const path = await import('path');
-        const sigPath = path.join(process.cwd(), 'public/branding/tenant-signature.png');
-        const bytes = await fs.readFile(sigPath);
-        doc.addImage(`data:image/png;base64,${bytes.toString('base64')}`, 'PNG', signCenterX - 25, sigBottomY - 32, 50, 28);
-        sigDrawn = true;
-      } catch {}
     }
     doc.line(signCenterX - 65, sigBottomY, signCenterX + 65, sigBottomY);
     doc.setFont('helvetica', 'bold');
