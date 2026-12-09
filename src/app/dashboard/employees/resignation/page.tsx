@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { ContentSkeleton } from '@/components/ui/dashboard-skeleton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -127,11 +128,7 @@ export default function EmployeeResignationPage() {
   };
 
   if (loading) {
-    return (
-      <div className="p-8 flex items-center justify-center min-h-[40vh] text-muted-foreground gap-2">
-        <Loader2 className="h-5 w-5 animate-spin" /> Loading exit & notice tracker...
-      </div>
-    );
+    return <ContentSkeleton />;
   }
 
   const isActiveWorkflow =

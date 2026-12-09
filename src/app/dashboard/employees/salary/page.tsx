@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ContentSkeleton } from '@/components/ui/dashboard-skeleton';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -217,6 +218,30 @@ export default function EmployeeSalaryPage() {
         });
       };
 
+      // Pre-convert all external <img> sources to base64 data URIs so html2canvas never taints the canvas
+      const imgDataMap = new Map<string, string>();
+      const imgEls = Array.from(printEl.querySelectorAll('img')) as HTMLImageElement[];
+      await Promise.all(
+        imgEls.map(async (img) => {
+          const src = img.getAttribute('src') || img.src || '';
+          if (!src || src.startsWith('data:') || imgDataMap.has(src)) return;
+          try {
+            const res = await fetch(src, { mode: 'cors' });
+            if (!res.ok) throw new Error('fetch failed');
+            const blob = await res.blob();
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(String(reader.result || ''));
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            if (dataUrl) imgDataMap.set(src, dataUrl);
+          } catch {
+            imgDataMap.set(src, '');
+          }
+        })
+      );
+
       const canvas = await html2canvas(printEl, {
         scale: 2,
         useCORS: true,
@@ -227,6 +252,19 @@ export default function EmployeeSalaryPage() {
         onclone: (clonedDoc) => {
           const clonedRoot = clonedDoc.getElementById(elementId);
           if (!clonedRoot) return;
+
+          // Replace external img srcs with safe base64 data URLs (or remove if CORS blocked)
+          clonedRoot.querySelectorAll('img').forEach((clonedImg) => {
+            const src = clonedImg.getAttribute('src') || '';
+            if (src && !src.startsWith('data:')) {
+              const safeDataUrl = imgDataMap.get(src);
+              if (safeDataUrl) {
+                clonedImg.setAttribute('src', safeDataUrl);
+              } else {
+                clonedImg.remove();
+              }
+            }
+          });
 
           // Inline all computed styles with lab()/oklch() converted to rgb()/rgba()
           const origNodes = [printEl, ...Array.from(printEl.querySelectorAll('*'))] as HTMLElement[];
@@ -322,12 +360,7 @@ export default function EmployeeSalaryPage() {
   );
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20 text-muted-foreground gap-2">
-        <Loader2 className="h-5 w-5 animate-spin" />
-        Loading My Salary &amp; Payslips...
-      </div>
-    );
+    return <ContentSkeleton />;
   }
 
   return (
@@ -596,7 +629,7 @@ export default function EmployeeSalaryPage() {
 
       {/* VIEW CORPORATE RECEIPT MODAL */}
       <Dialog open={Boolean(previewSlip)} onOpenChange={(o) => !o && setPreviewSlip(null)}>
-        <DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto">
+        <DialogContent className="w-[95vw] max-w-5xl sm:max-w-5xl max-h-[92vh] overflow-y-auto">
           {previewSlip && (
             <>
               <DialogHeader>

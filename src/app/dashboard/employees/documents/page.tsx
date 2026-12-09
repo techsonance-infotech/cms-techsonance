@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ContentSkeleton } from '@/components/ui/dashboard-skeleton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -548,12 +549,7 @@ export default function DocumentVaultPage() {
   }, [employees, documents, categories]);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20 text-muted-foreground gap-2">
-        <Loader2 className="h-5 w-5 animate-spin" />
-        Loading Document Vault...
-      </div>
-    );
+    return <ContentSkeleton />;
   }
 
   // ============================================================================

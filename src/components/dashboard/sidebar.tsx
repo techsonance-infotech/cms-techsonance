@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import Image from 'next/image';
 import {
@@ -69,6 +69,7 @@ import {
   Bot,
   Zap,
   RefreshCw,
+  Loader2,
 } from 'lucide-react';
 import { User } from '@/lib/auth';
 import { getStoredSessionToken } from '@/lib/client-session';
@@ -387,11 +388,17 @@ const getModuleByCategoryName = (name: string): string => {
 };
 
 export function DashboardSidebar({ user, isMobile = false, onClose, companyName: propsCompanyName, logoUrl: propsLogoUrl }: DashboardSidebarProps) {
+  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const normalizedRole = normalizeRole(user.role);
 
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({});
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingHref(null);
+  }, [pathname, searchParams]);
   const [companyName, setCompanyName] = useState(propsCompanyName || 'TechSonance InfoTech');
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [displayLogo, setDisplayLogo] = useState<string | null>(propsLogoUrl || null);
@@ -616,16 +623,26 @@ export function DashboardSidebar({ user, isMobile = false, onClose, companyName:
                 <div key={cat.name} className="w-full">
                   <Link
                     href={cat.href || '#'}
-                    onClick={() => isMobile && onClose?.()}
+                    onMouseEnter={() => cat.href && router.prefetch(cat.href)}
+                    onClick={() => {
+                      if (cat.href && !isActive) {
+                        setPendingHref(cat.href);
+                        if (typeof window !== 'undefined') {
+                          window.dispatchEvent(new CustomEvent('dashboard:nav-start', { detail: { href: cat.href } }));
+                        }
+                      }
+                      if (isMobile) onClose?.();
+                    }}
                     className={cn(
                       'flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition-all duration-150',
-                      isActive
+                      isActive || pendingHref === cat.href
                         ? 'bg-[#F87941] text-white font-semibold shadow-sm'
                         : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-primary-foreground'
                     )}
                   >
-                    <Icon className={cn('h-4 w-4 shrink-0', isActive ? 'text-white' : 'text-sidebar-foreground/70')} />
+                    <Icon className={cn('h-4 w-4 shrink-0', isActive || pendingHref === cat.href ? 'text-white' : 'text-sidebar-foreground/70')} />
                     <span className="truncate whitespace-nowrap">{cat.name}</span>
+                    {pendingHref === cat.href && <Loader2 className="h-3.5 w-3.5 animate-spin ml-auto shrink-0" />}
                   </Link>
                 </div>
               );
@@ -752,16 +769,26 @@ export function DashboardSidebar({ user, isMobile = false, onClose, companyName:
                         <li key={item.name}>
                           <Link
                             href={item.href}
-                            onClick={() => isMobile && onClose?.()}
+                            onMouseEnter={() => router.prefetch(item.href)}
+                            onClick={() => {
+                              if (!isActive) {
+                                setPendingHref(item.href);
+                                if (typeof window !== 'undefined') {
+                                  window.dispatchEvent(new CustomEvent('dashboard:nav-start', { detail: { href: item.href } }));
+                                }
+                              }
+                              if (isMobile) onClose?.();
+                            }}
                             className={cn(
                               'flex items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition-all duration-150',
-                              isActive
+                              isActive || pendingHref === item.href
                                 ? 'bg-sidebar-primary text-sidebar-primary-foreground font-semibold'
                                 : 'text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-primary-foreground'
                             )}
                           >
-                            <ItemIcon className={cn('h-4 w-4 shrink-0', isActive ? 'text-sidebar-primary-foreground' : 'text-sidebar-foreground/50')} />
+                            <ItemIcon className={cn('h-4 w-4 shrink-0', isActive || pendingHref === item.href ? 'text-sidebar-primary-foreground' : 'text-sidebar-foreground/50')} />
                             <span className="truncate whitespace-nowrap">{item.name}</span>
+                            {pendingHref === item.href && <Loader2 className="h-3.5 w-3.5 animate-spin ml-auto shrink-0" />}
                           </Link>
                         </li>
                       );

@@ -1,13 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { DashboardSidebar } from '@/components/dashboard/sidebar';
 import { DashboardHeader } from '@/components/dashboard/header';
 import { User } from '@/lib/auth';
 import { Loader2 } from 'lucide-react';
 import { AppErrorBoundary } from '@/components/ui/app-error-boundary';
-import { clearClientSession, getStoredSessionToken } from '@/lib/client-session';
+import { clearClientSession, getStoredSessionToken, getStoredUser } from '@/lib/client-session';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 
 export default function DashboardLayout({
@@ -16,8 +16,27 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isNavigating, setIsNavigating] = useState(false);
+
+  useEffect(() => {
+    setIsNavigating(false);
+  }, [pathname, searchParams]);
+
+  useEffect(() => {
+    const handleNavStart = (e: Event) => {
+      const targetHref = (e as CustomEvent)?.detail?.href;
+      const currentFull = `${pathname}${searchParams?.toString() ? `?${searchParams.toString()}` : ''}`;
+      if (targetHref && targetHref !== currentFull) {
+        setIsNavigating(true);
+      }
+    };
+    window.addEventListener('dashboard:nav-start', handleNavStart);
+    return () => window.removeEventListener('dashboard:nav-start', handleNavStart);
+  }, [pathname, searchParams]);
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [isLicenseExpired, setIsLicenseExpired] = useState(false);
   const [licenseExpiryDate, setLicenseExpiryDate] = useState<string | null>(null);
@@ -35,10 +54,22 @@ export default function DashboardLayout({
         return;
       }
 
+      const cachedUser = getStoredUser() as User | null;
+      if (cachedUser) {
+        setUser(cachedUser);
+        setLoading(false);
+      }
+
       try {
-        const response = await fetch('/api/auth/me', {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
+        const [response, settingsRes] = await Promise.all([
+          fetch('/api/auth/me', {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          fetch('/api/company-settings', {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          }),
+        ]);
 
         if (!response.ok) {
           clearClientSession();
@@ -51,36 +82,28 @@ export default function DashboardLayout({
         const loggedUser = (data?.user ?? data?.data ?? null) as User | null;
         setUser(loggedUser);
 
-        if (loggedUser) {
-          // Check onboarding and license expiry
-          const settingsRes = await fetch('/api/company-settings', {
-            headers: { Authorization: `Bearer ${token}` },
-            cache: 'no-store',
-          });
+        if (loggedUser && settingsRes.ok) {
+          const settingsRawText = await settingsRes.text();
+          const settingsData = JSON.parse(settingsRawText);
+          const settings = settingsData?.data;
 
-          if (settingsRes.ok) {
-            const settingsRawText = await settingsRes.text();
-            const settingsData = JSON.parse(settingsRawText);
-            const settings = settingsData?.data;
+          // Enforce onboarding check — redirect if not completed
+          if (!settings || settings.onboardingCompleted !== true) {
+            setIsRedirecting(true);
+            router.push('/onboarding');
+            return;
+          }
+          setCompanyName(settings.companyName || null);
+          setLogoUrl(settings.logoUrl || settings.logo_url || null);
+          if (typeof window !== 'undefined' && (settings.logoUrl || settings.logo_url)) {
+            localStorage.setItem('tenant_logo_url', settings.logoUrl || settings.logo_url);
+          }
 
-            // Enforce onboarding check — redirect if not completed
-            if (!settings || settings.onboardingCompleted !== true) {
-              setIsRedirecting(true);
-              router.push('/onboarding');
-              return;
-            }
-            setCompanyName(settings.companyName || null);
-            setLogoUrl(settings.logoUrl || settings.logo_url || null);
-            if (typeof window !== 'undefined' && (settings.logoUrl || settings.logo_url)) {
-              localStorage.setItem('tenant_logo_url', settings.logoUrl || settings.logo_url);
-            }
-
-            // Enforce trial key verification
-            const licenseExpiresAt = settings.tenant?.licenseExpiresAt;
-            if (licenseExpiresAt && new Date(licenseExpiresAt) < new Date()) {
-               setIsLicenseExpired(true);
-               setLicenseExpiryDate(licenseExpiresAt);
-            }
+          // Enforce trial key verification
+          const licenseExpiresAt = settings.tenant?.licenseExpiresAt;
+          if (licenseExpiresAt && new Date(licenseExpiresAt) < new Date()) {
+             setIsLicenseExpired(true);
+             setLicenseExpiryDate(licenseExpiresAt);
           }
         }
       } catch (error) {
@@ -199,7 +222,12 @@ export default function DashboardLayout({
         </SheetContent>
       </Sheet>
 
-      <div className="flex-1 flex flex-col min-w-0 h-full">
+      <div className="flex-1 flex flex-col min-w-0 h-full relative">
+        {isNavigating && (
+          <div className="absolute top-0 left-0 right-0 z-50 h-0.5 bg-[#f87941]/25 overflow-hidden pointer-events-none">
+            <div className="h-full w-1/2 bg-[#f87941] animate-pulse rounded-r-full" />
+          </div>
+        )}
         <DashboardHeader user={user} onMenuClick={() => setMobileSidebarOpen(true)} />
         <main className="flex-1 p-6 overflow-y-auto">
           <AppErrorBoundary title="Dashboard module unavailable" description="We couldn't render this dashboard section.">

@@ -531,13 +531,13 @@ export default function LeavesPage() {
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
+            <div className="rounded-3xl border border-border bg-muted/50 dark:bg-zinc-900/60 p-4">
               <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Employee ID</p>
-              <p className="mt-2 text-base font-semibold">{employeeData?.employeeId ?? 'N/A'}</p>
+              <p className="mt-2 text-base font-semibold text-foreground">{employeeData?.employeeId ?? 'N/A'}</p>
             </div>
-            <div className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
+            <div className="rounded-3xl border border-border bg-muted/50 dark:bg-zinc-900/60 p-4">
               <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Joined</p>
-              <p className="mt-2 text-base font-semibold">{formatDisplayDate(employeeData?.dateOfJoining)}</p>
+              <p className="mt-2 text-base font-semibold text-foreground">{formatDisplayDate(employeeData?.dateOfJoining)}</p>
             </div>
           </div>
         </CardContent>
@@ -634,7 +634,7 @@ export default function LeavesPage() {
                             <TableCell className="whitespace-nowrap">{formatDateOrdinal(leave.startDate)}</TableCell>
                             <TableCell className="whitespace-nowrap">{formatDateOrdinal(leave.endDate)}</TableCell>
                             <TableCell className="whitespace-nowrap">
-                              <Badge variant="outline" className="font-bold text-slate-800 bg-slate-50 border-slate-200">
+                              <Badge variant="outline" className="font-bold text-foreground bg-muted/50 border-border">
                                 {getLeaveDaysDisplay(leave)}
                               </Badge>
                             </TableCell>

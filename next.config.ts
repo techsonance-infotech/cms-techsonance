@@ -22,6 +22,9 @@ const nextConfig: NextConfig = {
   eslint: {
     ignoreDuringBuilds: true,
   },
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'recharts'],
+  },
   turbopack: {
     rules: {
       "*.{jsx,tsx}": {
