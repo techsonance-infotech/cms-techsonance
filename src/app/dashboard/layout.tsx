@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { DashboardSidebar } from '@/components/dashboard/sidebar';
 import { DashboardHeader } from '@/components/dashboard/header';
 import { User } from '@/lib/auth';
@@ -17,26 +17,25 @@ export default function DashboardLayout({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [isNavigating, setIsNavigating] = useState(false);
 
   useEffect(() => {
     setIsNavigating(false);
-  }, [pathname, searchParams]);
+  }, [pathname]);
 
   useEffect(() => {
     const handleNavStart = (e: Event) => {
-      const targetHref = (e as CustomEvent)?.detail?.href;
-      const currentFull = `${pathname}${searchParams?.toString() ? `?${searchParams.toString()}` : ''}`;
-      if (targetHref && targetHref !== currentFull) {
+      const targetHref = String((e as CustomEvent)?.detail?.href || '');
+      const targetPath = targetHref.split('?')[0];
+      if (targetPath && targetPath !== pathname) {
         setIsNavigating(true);
       }
     };
     window.addEventListener('dashboard:nav-start', handleNavStart);
     return () => window.removeEventListener('dashboard:nav-start', handleNavStart);
-  }, [pathname, searchParams]);
+  }, [pathname]);
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [isLicenseExpired, setIsLicenseExpired] = useState(false);
   const [licenseExpiryDate, setLicenseExpiryDate] = useState<string | null>(null);
