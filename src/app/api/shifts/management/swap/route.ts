@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { withApiHandler } from '@/server/http/handler';
-import { BadRequestError } from '@/server/http/errors';
+import { BadRequestError, ForbiddenError, NotFoundError } from '@/server/http/errors';
 import { getAdminRouteSupabase } from '@/server/supabase/route-helpers';
+import { normalizeAppRole } from '@/server/auth/rbac';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -116,28 +117,81 @@ export const POST = withApiHandler(async (request, context) => {
   }
 
   if (isApproval) {
+    const normRole = normalizeAppRole(user.role);
+    const rawRole = String(user.rawRole || user.role || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+    const canApprove =
+      normRole === 'SuperAdmin' ||
+      normRole === 'Admin' ||
+      normRole === 'Manager' ||
+      ['superadmin', 'super_admin', 'admin', 'hr_manager', 'manager', 'project_manager', 'ceo', 'cto', 'business_owner'].includes(rawRole);
+    if (!canApprove) {
+      throw new ForbiddenError('Only managers or admins can approve or reject shift swaps');
+    }
     if (!swapId) throw new BadRequestError('Swap ID is required');
+
+    const { data: swapRow, error: swapFetchErr } = await supabase
+      .from('shift_swap_requests')
+      .select('*')
+      .eq('id', swapId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+
+    if (swapFetchErr || !swapRow) {
+      throw new NotFoundError('Shift swap request not found');
+    }
 
     const newStatus = action === 'approve' ? 'Approved' : 'Rejected';
 
-    try {
-      await supabase.from('shift_swap_requests')
-        .update({
-          status: newStatus,
-          approver_id: currentAuthUserId || null,
-          approved_at: new Date().toISOString()
-        })
-        .eq('id', swapId)
-        .eq('tenant_id', tenantId);
-    } catch (err) {
-      console.warn('Swap approval update error:', err);
+    const { error: updateErr } = await supabase
+      .from('shift_swap_requests')
+      .update({
+        status: newStatus,
+        approver_id: currentAuthUserId || null,
+        approved_at: new Date().toISOString(),
+      })
+      .eq('id', swapId)
+      .eq('tenant_id', tenantId);
+
+    if (updateErr) throw new BadRequestError(updateErr.message);
+
+    // Swap the actual shift assignments in DB when approved
+    if (action === 'approve') {
+      const [{ data: reqAssign }, { data: tgtAssign }] = await Promise.all([
+        supabase
+          .from('shift_roster_assignments')
+          .select('*')
+          .eq('tenant_id', tenantId)
+          .eq('user_id', swapRow.requester_user_id)
+          .eq('roster_date', swapRow.requester_roster_date)
+          .maybeSingle(),
+        supabase
+          .from('shift_roster_assignments')
+          .select('*')
+          .eq('tenant_id', tenantId)
+          .eq('user_id', swapRow.target_user_id)
+          .eq('roster_date', swapRow.target_roster_date)
+          .maybeSingle(),
+      ]);
+
+      if (reqAssign && tgtAssign) {
+        await Promise.all([
+          supabase
+            .from('shift_roster_assignments')
+            .update({ shift_id: tgtAssign.shift_id, is_weekly_off: tgtAssign.is_weekly_off })
+            .eq('id', reqAssign.id),
+          supabase
+            .from('shift_roster_assignments')
+            .update({ shift_id: reqAssign.shift_id, is_weekly_off: reqAssign.is_weekly_off })
+            .eq('id', tgtAssign.id),
+        ]);
+      }
     }
 
     return NextResponse.json({
       success: true,
       status: newStatus,
       message: `Shift Swap request ${newStatus.toLowerCase()} successfully!`,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     });
   }
 

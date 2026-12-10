@@ -26,14 +26,12 @@ export default function AiAssistant({ employeeId }: AiAssistantProps) {
     }
   ]);
   const [loading, setLoading] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    scrollToBottom();
+    if (messages.length > 1 && messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+    }
   }, [messages]);
 
   const handleSend = async (e: React.FormEvent) => {
@@ -91,7 +89,7 @@ export default function AiAssistant({ employeeId }: AiAssistantProps) {
       </CardHeader>
       <CardContent className="flex-1 flex flex-col min-h-0 pb-4">
         {/* Messages Log area */}
-        <div className="flex-1 overflow-y-auto space-y-3.5 pr-2 mb-4 min-h-0 text-[11px] scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800">
+        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto space-y-3.5 pr-2 mb-4 min-h-0 text-[11px] scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800">
           {messages.map((msg, index) => (
             <div
               key={index}
@@ -130,7 +128,6 @@ export default function AiAssistant({ employeeId }: AiAssistantProps) {
               </div>
             </div>
           )}
-          <div ref={messagesEndRef} />
         </div>
 
         {/* Input area */}

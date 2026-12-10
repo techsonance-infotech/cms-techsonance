@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { DashboardSidebar } from '@/components/dashboard/sidebar';
 import { DashboardHeader } from '@/components/dashboard/header';
@@ -17,12 +17,17 @@ export default function DashboardLayout({
 }) {
   const router = useRouter();
   const pathname = usePathname();
+  const mainRef = useRef<HTMLElement | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [isNavigating, setIsNavigating] = useState(false);
 
   useEffect(() => {
     setIsNavigating(false);
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+    window.scrollTo(0, 0);
   }, [pathname]);
 
   useEffect(() => {
@@ -228,7 +233,7 @@ export default function DashboardLayout({
           </div>
         )}
         <DashboardHeader user={user} onMenuClick={() => setMobileSidebarOpen(true)} />
-        <main className="flex-1 p-6 overflow-y-auto">
+        <main ref={mainRef} className="flex-1 p-6 overflow-y-auto">
           <AppErrorBoundary title="Dashboard module unavailable" description="We couldn't render this dashboard section.">
             {children}
           </AppErrorBoundary>

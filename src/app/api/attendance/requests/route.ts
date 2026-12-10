@@ -79,6 +79,26 @@ export const POST = withApiHandler(async (request, context) => {
   }
 
   if (!targetEmployeeId) throw new BadRequestError('Target employee ID is required');
+  if (!body.date) throw new BadRequestError('Date is required');
+
+  // Prevent duplicate active regularization requests for the same employee and date
+  const { data: existingRequest } = await supabase
+    .from('attendance_requests')
+    .select('id, status')
+    .eq('tenant_id', tenantId)
+    .eq('employee_id', targetEmployeeId)
+    .eq('date', body.date)
+    .in('status', ['pending', 'approved'])
+    .limit(1)
+    .maybeSingle();
+
+  if (existingRequest) {
+    throw new BadRequestError(
+      existingRequest.status === 'approved'
+        ? `Attendance regularization for ${body.date} has already been approved.`
+        : `A pending regularization request already exists for ${body.date}. Please wait for review before submitting another.`
+    );
+  }
 
   const timeIn = body.timeIn || `${body.date}T09:00:00+05:30`;
   const timeOut = body.timeOut || `${body.date}T18:00:00+05:30`;

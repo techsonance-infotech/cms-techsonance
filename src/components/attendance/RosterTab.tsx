@@ -8,6 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import { Loader2, Users, Calendar, ArrowLeftRight, Check, X, Plus } from 'lucide-react';
+import { getStoredSessionToken } from '@/lib/client-session';
 import {
   Dialog,
   DialogContent,
@@ -27,10 +28,45 @@ interface RosterTabProps {
 export default function RosterTab({ tenantId, isFullAccess, employees }: RosterTabProps) {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<any>({
+    employeeRoster: [],
     shiftDefinitions: [],
     shiftRosterAssignments: [],
     shiftSwaps: []
   });
+
+  const coworkerOptions = React.useMemo(() => {
+    const map = new Map<string, { value: string; label: string; userId?: string; employeeTableId?: any; employeeCode?: string }>();
+    for (const r of (data.employeeRoster || [])) {
+      const val = String(r.employeeTableId || r.id || '');
+      if (!val) continue;
+      const label = r.name
+        ? `${r.name}${r.department ? ` (${r.department})` : ''}`
+        : `Employee #${r.employeeTableId || r.id}`;
+      map.set(val, {
+        value: val,
+        label,
+        userId: r.id ? String(r.id) : undefined,
+        employeeTableId: r.employeeTableId || r.id,
+      });
+    }
+    for (const e of (employees || [])) {
+      const val = String(e.id || e.userId || '');
+      if (!val) continue;
+      const existing = map.get(val);
+      const name = [e.firstName, e.lastName].filter(Boolean).join(' ').trim();
+      const label = name
+        ? `${name}${e.employeeId ? ` (${e.employeeId})` : ''}`
+        : existing?.label || `Employee #${val}`;
+      map.set(val, {
+        value: val,
+        label,
+        userId: e.authUserId || e.user_id || e.userId || existing?.userId,
+        employeeTableId: e.id || existing?.employeeTableId,
+        employeeCode: e.employeeId,
+      });
+    }
+    return Array.from(map.values());
+  }, [employees, data.employeeRoster]);
   
   // Dialog controls
   const [showSwapDialog, setShowSwapDialog] = useState(false);
@@ -59,10 +95,14 @@ export default function RosterTab({ tenantId, isFullAccess, employees }: RosterT
   const fetchData = async () => {
     setLoading(true);
     try {
-      const response = await fetch('/api/shifts/management');
+      const token = getStoredSessionToken();
+      const response = await fetch('/api/shifts/management', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
       if (response.ok) {
         const result = await response.json();
         setData({
+          employeeRoster: result.employeeRoster || [],
           shiftDefinitions: result.shiftDefinitions || [],
           shiftRosterAssignments: result.rosterAssignments || [],
           shiftSwaps: result.shiftSwaps || []
@@ -153,15 +193,20 @@ export default function RosterTab({ tenantId, isFullAccess, employees }: RosterT
     }
     setSubmittingSwap(true);
     try {
+      const targetOption = coworkerOptions.find((opt) => opt.value === swapForm.targetUserId);
       const targetEmp = employees.find((emp) => String(emp.id) === swapForm.targetUserId || String(emp.userId) === swapForm.targetUserId);
+      const token = getStoredSessionToken();
       const response = await fetch('/api/shifts/management/swap', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           isApproval: false,
-          targetUserId: targetEmp?.authUserId || targetEmp?.user_id || targetEmp?.userId || swapForm.targetUserId,
-          employeeId: targetEmp?.id,
-          employeeCode: targetEmp?.employeeId,
+          targetUserId: targetEmp?.authUserId || targetEmp?.user_id || targetEmp?.userId || targetOption?.userId || swapForm.targetUserId,
+          employeeId: targetEmp?.id ?? targetOption?.employeeTableId,
+          employeeCode: targetEmp?.employeeId ?? targetOption?.employeeCode,
           requesterDate: swapForm.requesterDate,
           targetDate: swapForm.targetDate,
           reason: swapForm.reason,
@@ -346,11 +391,15 @@ export default function RosterTab({ tenantId, isFullAccess, employees }: RosterT
                           <SelectValue placeholder="Select Coworker" />
                         </SelectTrigger>
                         <SelectContent>
-                          {employees.map((e) => (
-                            <SelectItem key={e.id} value={String(e.id)} className="text-xs">
-                              {e.firstName} {e.lastName} ({e.employeeId})
-                            </SelectItem>
-                          ))}
+                          {coworkerOptions.length === 0 ? (
+                            <div className="px-2 py-1.5 text-xs text-slate-400">No coworkers available</div>
+                          ) : (
+                            coworkerOptions.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                                {opt.label}
+                              </SelectItem>
+                            ))
+                          )}
                         </SelectContent>
                       </Select>
                     </div>
@@ -406,7 +455,7 @@ export default function RosterTab({ tenantId, isFullAccess, employees }: RosterT
         <CardContent>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="md:col-span-2 space-y-4">
-              <span className="text-[11px] uppercase font-bold text-slate-400 dark:text-slate-500">Current Schedule Board</span>
+              <span className="text-[11px] uppercase font-bold text-slate-400 dark:text-slate-500">{isFullAccess ? 'Current Schedule Board' : 'My Shift Schedule'}</span>
               {loading ? (
                 <div className="flex justify-center py-10">
                   <Loader2 className="h-6 w-6 animate-spin text-[#f87941]" />
@@ -429,12 +478,18 @@ export default function RosterTab({ tenantId, isFullAccess, employees }: RosterT
                     </TableHeader>
                     <TableBody>
                       {data.shiftRosterAssignments.slice(0, 15).map((r: any) => {
-                        const emp = employees.find((e: any) => 
-                          String(e.id) === String(r.employee_table_id) || 
-                          (r.user_id && String(e.userId) === String(r.user_id))
+                        const emp = employees.find((e: any) =>
+                          String(e.id) === String(r.employee_table_id) ||
+                          (r.user_id && [e.authUserId, e.user_id, e.userId].some((id) => id && String(id) === String(r.user_id)))
                         );
-                        const staffLabel = emp 
-                          ? `${emp.firstName} ${emp.lastName} (${emp.employeeId})`
+                        const rosterEmp = (data.employeeRoster || []).find((er: any) =>
+                          String(er.employeeTableId) === String(r.employee_table_id) ||
+                          (r.user_id && String(er.id) === String(r.user_id))
+                        );
+                        const staffLabel = emp
+                          ? `${emp.firstName} ${emp.lastName}${emp.employeeId ? ` (${emp.employeeId})` : ''}`.trim()
+                          : rosterEmp?.name
+                          ? rosterEmp.name
                           : `Employee #${r.employee_table_id || (r.user_id ? String(r.user_id).slice(0, 8) : 'Staff')}`;
 
                         return (
@@ -476,7 +531,7 @@ export default function RosterTab({ tenantId, isFullAccess, employees }: RosterT
             </div>
 
             <div className="space-y-4">
-              <span className="text-[11px] uppercase font-bold text-slate-400 dark:text-slate-500">Peer Swaps Queue</span>
+              <span className="text-[11px] uppercase font-bold text-slate-400 dark:text-slate-500">{isFullAccess ? 'Peer Swaps Queue' : 'My Swap Requests'}</span>
               {loading ? (
                 <div className="flex justify-center py-10">
                   <Loader2 className="h-6 w-6 animate-spin text-[#f87941]" />
@@ -496,8 +551,13 @@ export default function RosterTab({ tenantId, isFullAccess, employees }: RosterT
                         </Badge>
                       </div>
                       <div className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold space-y-1">
-                        <div>Requester Date: <span className="text-slate-900 dark:text-white font-bold">{s.requester_roster_date}</span></div>
-                        <div>Target Date: <span className="text-slate-900 dark:text-white font-bold">{s.target_roster_date}</span></div>
+                        {(s.requesterName || s.targetName) && (
+                          <div className="text-slate-900 dark:text-white font-bold">
+                            {s.requesterName || 'Employee'} ↔ {s.targetName || 'Colleague'}
+                          </div>
+                        )}
+                        <div>Requester Date: <span className="text-slate-900 dark:text-white font-bold">{s.requester_roster_date || s.requesterDate || '-'}</span></div>
+                        <div>Target Date: <span className="text-slate-900 dark:text-white font-bold">{s.target_roster_date || s.targetDate || '-'}</span></div>
                         {s.reason && <div className="mt-2 italic text-slate-400 text-[10px]">"{s.reason}"</div>}
                       </div>
                       {isFullAccess && s.status === 'Pending' && (

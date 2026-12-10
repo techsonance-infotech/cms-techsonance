@@ -3809,6 +3809,20 @@ paths:
       responses:
         200:
           description: "Successful request execution."
+    put:
+      tags:
+        - shifts
+      summary: "PUT handler for /api/shifts/management"
+      responses:
+        200:
+          description: "Successful request execution."
+    delete:
+      tags:
+        - shifts
+      summary: "DELETE handler for /api/shifts/management"
+      responses:
+        200:
+          description: "Successful request execution."
   "/api/shifts/management/swap":
     post:
       tags:
